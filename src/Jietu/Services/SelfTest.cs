@@ -722,7 +722,15 @@ internal static class SelfTest
 
                 var snap = dxgi.Sample();
                 Expect(snap.UsagePercent >= 0 && snap.UsagePercent <= 100, "DXGI+PDH GPU利用率合法", failures);
-                Expect(snap.MemoryTotalBytes > 0, "DXGI 专有显存总量大于0", failures);
+                if (dxgi.TotalVramBytes > 0)
+                {
+                    Expect(snap.MemoryTotalBytes > 0, "DXGI 专有显存总量大于0", failures);
+                }
+                else
+                {
+                    // 核显 / Hyper-V / 云端虚拟显示卡的 DedicatedVideoMemory 为 0，不应误判自检失败。
+                    Expect(snap.MemoryTotalBytes == 0, "DXGI 虚拟/核显专有显存一致为0", failures);
+                }
             }
             else
             {
