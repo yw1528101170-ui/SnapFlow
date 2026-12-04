@@ -166,10 +166,26 @@ public sealed partial class PasswordWindow
            || entry.Url.Contains(query, StringComparison.OrdinalIgnoreCase)
            || entry.Tags.Any(t => t.Contains(query, StringComparison.OrdinalIgnoreCase));
 
+    // 搜索输入防抖，避免每次击键整表重建 ItemsSource 容器。
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _searchTimer;
+
     private void OnSearchChanged(object sender, TextChangedEventArgs e)
     {
         _vault.TouchActivity();
-        RefreshList();
+        if (_searchTimer is null)
+        {
+            _searchTimer = DispatcherQueue.CreateTimer();
+            _searchTimer.Interval = TimeSpan.FromMilliseconds(120);
+            _searchTimer.IsRepeating = false;
+            _searchTimer.Tick += (_, _) =>
+            {
+                _searchTimer?.Stop();
+                RefreshList();
+            };
+        }
+
+        _searchTimer.Stop();
+        _searchTimer.Start();
     }
 
     private void OnSearchKeyDown(object sender, KeyRoutedEventArgs e)

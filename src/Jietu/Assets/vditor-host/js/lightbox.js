@@ -167,7 +167,8 @@ export function initLightboxEvents() {
   bind("sfLbZoomOut", () => stepZoom(-0.25));
   bind("sfLbReset", () => {
     if (zoom === 1) {
-      zoom = 1.5;
+      const natural = img && img.naturalWidth && img.clientWidth ? img.naturalWidth / img.clientWidth : 1;
+      zoom = natural > 1.05 ? Math.min(4, Number(natural.toFixed(2))) : 2;
       applyTransform();
     } else {
       resetZoom();
@@ -198,6 +199,12 @@ export function initLightboxEvents() {
   }
 
   if (img) {
+    img.draggable = false;
+    img.addEventListener("load", () => {
+      if (gallery[activeIdx]) {
+        updateMeta(img);
+      }
+    });
     img.addEventListener("dblclick", (e) => {
       e.stopPropagation();
       if (zoom === 1) {

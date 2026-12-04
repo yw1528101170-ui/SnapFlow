@@ -58,7 +58,7 @@ public sealed partial class WelcomeWindow : Window
             var s = _host.Settings;
             RegionKeyText.Text = FormatKey(s.RegionHotkey);
             HistoryKeyText.Text = FormatKey(s.HistoryHotkey);
-            ExtraKeysText.Text = $"{FormatKey(s.VaultHotkey)} / {s.MarkdownHotkey.Split('+').LastOrDefault() ?? "M"}";
+            ExtraKeysText.Text = $"{FormatKey(s.VaultHotkey)} / {FormatKey(s.MarkdownHotkey)}";
             StartupSwitch.IsOn = s.RunAtStartup;
         }
         finally

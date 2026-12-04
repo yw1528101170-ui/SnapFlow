@@ -46,6 +46,12 @@ jobs:
           dotnet --version
           if ($LASTEXITCODE -ne 0) { throw "dotnet SDK 不可用或版本不满足 global.json" }
 
+      - name: 缓存离线 NuGet 包
+        uses: actions/cache@v4
+        with:
+          path: .nupkg-cache
+          key: ${{ runner.os }}-nupkg-${{ hashFiles('scripts/fetch-nupkgs.ps1', 'src/Jietu/Jietu.csproj', 'tests/Jietu.Tests/Jietu.Tests.csproj') }}
+
       - name: 重建离线依赖缓存（SHA-256 全量校验）
         shell: pwsh
         run: ./scripts/fetch-nupkgs.ps1

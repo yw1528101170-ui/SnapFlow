@@ -19,21 +19,50 @@
 
     function isVisibleInput(el) {
         if (!el || el.disabled || el.readOnly || el.getClientRects().length === 0) return false;
+        if (typeof el.checkVisibility === "function" && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+            return false;
+        }
         const style = window.getComputedStyle(el);
         return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
     }
 
+    function queryInputsDeep(root, predicate) {
+        const found = [];
+        const stack = [root];
+        while (stack.length > 0) {
+            const scope = stack.pop();
+            if (!scope || !scope.querySelectorAll) continue;
+            for (const el of scope.querySelectorAll("*")) {
+                if (el.tagName === "INPUT" && predicate(el)) {
+                    found.push(el);
+                }
+                if (el.shadowRoot) {
+                    stack.push(el.shadowRoot);
+                }
+            }
+        }
+        return found;
+    }
+
     // 找可见的密码框；有多个时取第一个（登录表单通常只有一个密码框）。
     function findPasswordInputs() {
-        return [...document.querySelectorAll("input[type=password]")]
+        return queryInputsDeep(document, el => (el.getAttribute("type") || "").toLowerCase() === "password")
             .filter(isVisibleInput);
     }
 
     // 密码框所在范围内可见、可用的文本类输入框候选（不含密码框本身）。
     function textCandidates(scope, passwordInput) {
-        return [...scope.querySelectorAll("input")]
-            .filter(el => ["text", "email", "", "tel"].includes((el.getAttribute("type") || "").toLowerCase()))
+        return queryInputsDeep(scope, el => ["text", "email", "", "tel"].includes((el.getAttribute("type") || "").toLowerCase()))
             .filter(el => el !== passwordInput && isVisibleInput(el));
+    }
+
+    function pickSemanticUsername(candidates) {
+        return candidates.find(el => {
+            const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
+            if (ac === "username" || ac === "email") return true;
+            const hint = ((el.name || "") + " " + (el.id || "")).toLowerCase();
+            return /user|email|account|login|phone|mobile/.test(hint);
+        });
     }
 
     // 找用户名输入框，两条规则按优先级：
@@ -44,12 +73,7 @@
         const scope = passwordInput.closest("form") || document;
         const candidates = textCandidates(scope, passwordInput);
 
-        const semantic = candidates.find(el => {
-            const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-            if (ac === "username" || ac === "email") return true;
-            const hint = ((el.name || "") + " " + (el.id || "")).toLowerCase();
-            return /user|email|account|login|phone|mobile/.test(hint);
-        });
+        const semantic = pickSemanticUsername(candidates);
         if (semantic) return semantic;
 
         let best = null;
@@ -63,10 +87,20 @@
         return best;
     }
 
-    function fill(username, password) {
+    function fill(username, password, expectedOrigin) {
+        if (expectedOrigin && window.location.origin !== expectedOrigin) {
+            return { ok: false, error: "页面来源已变化，已取消填充。" };
+        }
+
         const passwords = findPasswordInputs();
         if (passwords.length === 0) {
-            return { ok: false, error: "页面上没有找到可见的密码输入框" };
+            const standaloneUser = pickSemanticUsername(textCandidates(document, null));
+            if (username && standaloneUser) {
+                setNativeValue(standaloneUser, username);
+                standaloneUser.focus();
+                return { ok: true, filledUsername: true, stepOne: true };
+            }
+            return { ok: false, error: "页面上没有找到可见的密码或登录账号输入框" };
         }
 
         const usernameInput = findUsernameInput(passwords[0]);
@@ -80,9 +114,17 @@
         return { ok: true, filledUsername };
     }
 
-    function readForm() {
+    function readForm(expectedOrigin) {
+        if (expectedOrigin && window.location.origin !== expectedOrigin) {
+            return { ok: false, error: "页面来源已变化，已取消读取。" };
+        }
+
         const passwords = findPasswordInputs();
         if (passwords.length === 0) {
+            const standaloneUser = pickSemanticUsername(textCandidates(document, null));
+            if (standaloneUser && standaloneUser.value) {
+                return { ok: true, username: standaloneUser.value, password: "" };
+            }
             return { ok: false, error: "当前页面没有可见的密码输入框" };
         }
 
@@ -94,11 +136,7 @@
         };
     }
 
-    // 填充与读取入口挂到隔离世界的 window 上（幂等）：popup 按需注入后调用。
-    if (!window.__snapflowFill) {
-        window.__snapflowFill = fill;
-    }
-    if (!window.__snapflowRead) {
-        window.__snapflowRead = readForm;
-    }
+    // 填充与读取入口挂到隔离世界的 window 上（始终覆盖，防止扩展重载后残留旧闭包）。
+    window.__snapflowFill = fill;
+    window.__snapflowRead = readForm;
 })();

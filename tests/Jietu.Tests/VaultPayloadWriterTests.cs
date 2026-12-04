@@ -149,4 +149,23 @@ public sealed class VaultPayloadWriterTests
         };
         return data;
     }
+
+    [Fact]
+    public void WriteToZeroingBuffer_MatchesWriteAndZeroesOnDispose()
+    {
+        var data = SampleData();
+        var plain = VaultPayloadWriter.Write(data);
+        byte[] underlyingSnapshot;
+        using (var buf = VaultPayloadWriter.WriteToZeroingBuffer(data))
+        {
+            Assert.Equal(plain, buf.WrittenSpan.ToArray());
+            underlyingSnapshot = buf.WrittenSpan.ToArray();
+            Assert.Contains(underlyingSnapshot, b => b != 0);
+        }
+
+        // Dispose 后 WrittenCount 归零，不留可访问的明文切片
+        using var buf2 = VaultPayloadWriter.WriteToZeroingBuffer(data);
+        buf2.Dispose();
+        Assert.Equal(0, buf2.WrittenCount);
+    }
 }

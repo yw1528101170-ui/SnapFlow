@@ -349,19 +349,32 @@ public sealed partial class MarkdownWindow
 
     private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
     {
-        for (var i = 0; i < 40 && Root.XamlRoot is null; i++)
+        if (_dialogOpen)
         {
-            await Task.Delay(25);
-        }
-
-        if (Root.XamlRoot is null)
-        {
-            Log.Info("Markdown 对话框：XamlRoot 仍不可用，跳过本次提示。");
             return ContentDialogResult.None;
         }
 
-        dialog.XamlRoot = Root.XamlRoot;
-        return await dialog.ShowAsync();
+        _dialogOpen = true;
+        try
+        {
+            for (var i = 0; i < 40 && Root.XamlRoot is null; i++)
+            {
+                await Task.Delay(25);
+            }
+
+            if (Root.XamlRoot is null)
+            {
+                Log.Info("Markdown 对话框：XamlRoot 仍不可用，跳过本次提示。");
+                return ContentDialogResult.None;
+            }
+
+            dialog.XamlRoot = Root.XamlRoot;
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
     }
 
     private async Task<bool> AskRestoreDraftAsync(MarkdownDraft draft)
@@ -475,6 +488,12 @@ public sealed partial class MarkdownWindow
 
     private async Task CloseWithSaveAsync()
     {
+        if (_closing)
+        {
+            return;
+        }
+
+        _closing = true;
         try
         {
             _autoSave?.Stop();
@@ -513,27 +532,37 @@ public sealed partial class MarkdownWindow
                             return;
                         }
                     }
+                    else if (_session.IsDirty)
+                    {
+                        _host.Toast.Show("关闭前保存失败，已保留未保存内容");
+                        return;
+                    }
                 }
             }
+
+            _session.Reset();
+            _isReadOnlyDocument = false;
+            _suggestedFileName = null;
+            _lastLoadedText = string.Empty;
+            _pendingText = null;
+            _metaTimer?.Stop();
+            _restoreLastDone = false;
+            SyncDocumentFolder(null);
+            SyncModeToggleVisibility();
+            _bridge?.SetMarkdown(string.Empty);
+            UpdateChrome();
+            UpdateStatus("就绪");
+            Dismiss();
         }
         catch (Exception ex)
         {
             Log.Error(ex);
+            _host.Toast.Show("关闭前保存失败，已保留未保存内容");
         }
-
-        _session.Reset();
-        _isReadOnlyDocument = false;
-        _suggestedFileName = null;
-        _lastLoadedText = string.Empty;
-        _pendingText = null;
-        _metaTimer?.Stop();
-        _restoreLastDone = false;
-        SyncDocumentFolder(null);
-        SyncModeToggleVisibility();
-        _bridge?.SetMarkdown(string.Empty);
-        UpdateChrome();
-        UpdateStatus("就绪");
-        Dismiss();
+        finally
+        {
+            _closing = false;
+        }
     }
 
     // ── 最近打开与拖放打开 ────────────────────────────────────────────────

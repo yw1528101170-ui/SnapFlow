@@ -50,11 +50,17 @@ public sealed partial class PinWindow : Window
 
     private DispatcherQueueTimer? _rectTimer;
     private DispatcherQueueTimer? _hudTimer;
+    private DispatcherQueueTimer? _appearGuard;
     private Storyboard? _ghostBreath;
     private int _hudToken;
     private int _barToken;
     private bool _closed;
     private (string Path, int Width, int Height, byte[] Pixels)? _pickCache;
+
+    private static readonly SolidColorBrush NoteEdgeBrush = new(Windows.UI.Color.FromArgb(0x24, 0x6B, 0x53, 0x1F));
+    private static readonly QuinticEase SharedEaseOut = new() { EasingMode = EasingMode.EaseOut };
+    private static readonly CubicEase SharedFadeEaseOut = new() { EasingMode = EasingMode.EaseOut };
+    private static readonly CubicEase SharedEaseIn = new() { EasingMode = EasingMode.EaseIn };
 
     public PinWindow()
     {
@@ -80,6 +86,7 @@ public sealed partial class PinWindow : Window
             _pickCache = null;
             _rectTimer?.Stop();
             _hudTimer?.Stop();
+            _appearGuard?.Stop();
             _ghostBreath?.Stop();
             Dismissed?.Invoke(this);
         };
@@ -206,7 +213,7 @@ public sealed partial class PinWindow : Window
         NoteTextBox.Text = text;
         UpdateNoteMeta();
 
-        EdgeLine.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x24, 0x6B, 0x53, 0x1F));
+        EdgeLine.BorderBrush = NoteEdgeBrush;
         EdgeLine.Opacity = 1;
         EdgeGloss.Visibility = Visibility.Collapsed;
 
@@ -215,16 +222,18 @@ public sealed partial class PinWindow : Window
         PickColorBtn.Visibility = Visibility.Collapsed;
 
         var area = ScreenUtil.CursorWorkArea();
-        var width = 340;
-        var height = 240;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var scale = ScreenUtil.WindowScale(hwnd);
+        var width = Math.Max(160, (int)Math.Round(340 * scale));
+        var height = Math.Max(120, (int)Math.Round(240 * scale));
         _baseWidth = width;
         _baseHeight = height;
         _aspect = width / (double)height;
         _zoom = 1;
 
         NativeMethods.GetCursorPos(out var cursor);
-        var x = Math.Clamp(cursor.X - 170, area.X, area.X + area.Width - width);
-        var y = Math.Clamp(cursor.Y - 120, area.Y, area.Y + area.Height - height);
+        var x = Math.Clamp(cursor.X - width / 2, area.X, area.X + area.Width - width);
+        var y = Math.Clamp(cursor.Y - height / 2, area.Y, area.Y + area.Height - height);
         Fit(x, y, width, height);
         UpdateBarLayout();
         UpdateStatusText();
@@ -301,11 +310,17 @@ public sealed partial class PinWindow : Window
             return;
         }
 
-        var guard = queue.CreateTimer();
+        _appearGuard?.Stop();
+        var guard = _appearGuard ??= queue.CreateTimer();
         guard.Interval = TimeSpan.FromMilliseconds(700);
         guard.Tick += (t, _) =>
         {
             t.Stop();
+            if (_closed)
+            {
+                return;
+            }
+
             if (Stage.Opacity < 0.9)
             {
                 Stage.Opacity = 1;
@@ -521,17 +536,19 @@ public sealed partial class PinWindow : Window
         UpdateBarLayout();
     }
 
-    /// <summary>窗口尺寸很小时收敛工具条内容，避免溢出。</summary>
+    /// <summary>窗口尺寸很小时收敛工具条内容，避免溢出（按 DIP 比较以兼容高缩放屏）。</summary>
     private void UpdateBarLayout()
     {
         var size = AppWindow.Size;
-        var compact = size.Width < 340;
-        var mini = size.Width < 210;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var (dipWidth, dipHeight) = ScreenUtil.ToDipSize(hwnd, size.Width, size.Height);
+        var compact = dipWidth < 340;
+        var mini = dipWidth < 210;
 
         ToolGroup.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ToolDivider.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         StatusBadge.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
-        Grabber.Visibility = size.Height < 74 || _isGhost ? Visibility.Collapsed : Visibility.Visible;
+        Grabber.Visibility = dipHeight < 74 || _isGhost ? Visibility.Collapsed : Visibility.Visible;
         GhostBtn.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -774,26 +791,27 @@ public sealed partial class PinWindow : Window
     private void OnKey(object sender, KeyRoutedEventArgs e)
     {
         var isCtrl = (NativeMethods.GetKeyState(0x11) & 0x8000) != 0;
+        var noteEditing = _note && NoteTextBox.FocusState != FocusState.Unfocused;
         if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
             Close();
         }
-        else if (e.Key is VirtualKey.F3 or VirtualKey.G && NoteTextBox.FocusState == FocusState.Unfocused)
+        else if (e.Key is VirtualKey.F3 or VirtualKey.G && !noteEditing)
         {
             e.Handled = true;
             ToggleGhost();
         }
-        else if (e.Key == VirtualKey.C && !isCtrl && NoteTextBox.FocusState == FocusState.Unfocused)
+        else if (e.Key == VirtualKey.C && !isCtrl && !noteEditing)
         {
             e.Handled = true;
             OnPickColor(this, e);
         }
-        else if (isCtrl && e.Key == VirtualKey.C)
+        else if (isCtrl && e.Key == VirtualKey.C && !noteEditing)
         {
             e.Handled = true;
             Copy();
-            ShowFeedback(_note ? "已复制便签文字" : "已复制图片");
+            ShowFeedback("已复制图片");
         }
         else if (isCtrl && e.Key == VirtualKey.S)
         {
@@ -810,17 +828,17 @@ public sealed partial class PinWindow : Window
             e.Handled = true;
             SetOpacity(_opacity - 0.08);
         }
-        else if (e.Key is VirtualKey.Add or (VirtualKey)187)
+        else if (!noteEditing && e.Key is VirtualKey.Add or (VirtualKey)187)
         {
             e.Handled = true;
             ZoomStep(1.1);
         }
-        else if (e.Key is VirtualKey.Subtract or (VirtualKey)189)
+        else if (!noteEditing && e.Key is VirtualKey.Subtract or (VirtualKey)189)
         {
             e.Handled = true;
             ZoomStep(1 / 1.1);
         }
-        else if (e.Key is VirtualKey.Number0 or VirtualKey.NumberPad0)
+        else if (!noteEditing && e.Key is VirtualKey.Number0 or VirtualKey.NumberPad0)
         {
             e.Handled = true;
             OnReset(this, e);
@@ -1072,10 +1090,10 @@ public sealed partial class PinWindow : Window
     // ===== 动画基础件 =====
 
     /// <summary>Apple 风格的快出慢停曲线。</summary>
-    private static EasingFunctionBase EaseOut() => new QuinticEase { EasingMode = EasingMode.EaseOut };
+    private static EasingFunctionBase EaseOut() => SharedEaseOut;
 
     /// <summary>收起/淡出使用的加速曲线。</summary>
-    private static EasingFunctionBase EaseIn() => new CubicEase { EasingMode = EasingMode.EaseIn };
+    private static EasingFunctionBase EaseIn() => SharedEaseIn;
 
     private static BackEase Spring(double amplitude) => new() { EasingMode = EasingMode.EaseOut, Amplitude = amplitude };
 
@@ -1087,7 +1105,7 @@ public sealed partial class PinWindow : Window
             From = from,
             To = to,
             Duration = new Duration(TimeSpan.FromMilliseconds(milliseconds)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            EasingFunction = SharedFadeEaseOut,
         };
 
         return Run(target, "Opacity", animation, completed);

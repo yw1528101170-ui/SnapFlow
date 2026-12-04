@@ -20,6 +20,7 @@ internal sealed class ScreenGlass : IDisposable
     private byte[] _small = [];
     private byte[] _dst = [];
     private int[] _signature = [];
+    private readonly int[] _nextSignature = new int[1024];
 
     public IntPtr Image => _canvas.Image;
 
@@ -147,11 +148,18 @@ internal sealed class ScreenGlass : IDisposable
                 changed++;
             }
 
-            _signature[i] = now;
+            _nextSignature[i] = now;
         }
 
-        // 一成以上的采样点都变了才认为背景真的动了（整块换壁纸/窗口移动会远超这个比例）
-        return changed > 100;
+        // 一成以上的采样点都变了才认为背景真的动了（整块换壁纸/窗口移动会远超这个比例）。
+        // 仅在判定变化触发重算时更新 _signature，避免缓慢渐变的背景长期累积漂移而不重绘。
+        if (changed > 100)
+        {
+            Array.Copy(_nextSignature, _signature, 1024);
+            return true;
+        }
+
+        return false;
     }
 
     private bool EnsureRegion(int width, int height)

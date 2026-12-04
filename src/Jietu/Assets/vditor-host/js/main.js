@@ -171,6 +171,7 @@ async function enterEdit() {
     return true;
   }
 
+  const seq = state.docSeq;
   const ratio = getScrollRatio(getReaderScroller());
   const readerScroll = getReaderScroller();
   const editorHost = document.getElementById("sfEditorHost");
@@ -192,20 +193,30 @@ async function enterEdit() {
         state.markdownText = value;
         updateEmptyHint(value);
         scheduleOutline();
+        refreshSearch();
         updateProgress();
       },
     });
   } catch (err) {
-    state.readingMode = true;
-    document.body.classList.remove("sf-editing");
-    if (readerScroll) {
-      readerScroll.hidden = false;
-    }
-    if (editorHost) {
-      editorHost.hidden = true;
+    if (seq === state.docSeq) {
+      state.readingMode = true;
+      document.body.classList.remove("sf-editing");
+      if (readerScroll) {
+        readerScroll.hidden = false;
+      }
+      if (editorHost) {
+        editorHost.hidden = true;
+      }
+      post("uiState", "edit:off");
     }
     post("error", String(err && err.message ? err.message : err));
-    post("uiState", "edit:off");
+    return false;
+  }
+
+  if (seq !== state.docSeq || state.readingMode) {
+    if (isEditorMounted() && getEditorValue() !== state.markdownText) {
+      setEditorValue(state.markdownText);
+    }
     return false;
   }
 
@@ -296,12 +307,18 @@ async function loadDocument(text, { readOnly = false, preserveScroll = false } =
 
   if (!readOnly && state.markdownText.trim().length === 0) {
     await enterEdit();
+    if (seq !== state.docSeq) {
+      return;
+    }
     updateEmptyHint(state.markdownText);
     return;
   }
 
   if (!state.readingMode) {
     await exitEdit({ rerender: false });
+    if (seq !== state.docSeq) {
+      return;
+    }
   }
 
   const readerScroll = getReaderScroller();
@@ -388,10 +405,21 @@ function initHostListeners() {
         return;
       }
       const clone = host.cloneNode(true);
-      const markers = clone.querySelectorAll ? clone.querySelectorAll(".vditor-ir__marker") : [];
+      if (clone.removeAttribute) {
+        clone.removeAttribute("contenteditable");
+      }
+      const markers = clone.querySelectorAll
+        ? clone.querySelectorAll('[class*="vditor-ir__marker"], [class*="vditor-wysiwyg__marker"]')
+        : [];
       for (let i = 0; i < markers.length; i++) {
         if (markers[i].parentNode) {
           markers[i].parentNode.removeChild(markers[i]);
+        }
+      }
+      if (clone.querySelectorAll) {
+        const editableEls = clone.querySelectorAll("[contenteditable]");
+        for (let i = 0; i < editableEls.length; i++) {
+          editableEls[i].removeAttribute("contenteditable");
         }
       }
       post("html", clone.innerHTML || host.innerHTML || "");
@@ -483,6 +511,15 @@ function initDocumentEvents() {
         return;
       }
       const key = (e.key || "").toLowerCase();
+      if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "r" || key === "p"))) {
+        e.preventDefault();
+        return;
+      }
+
+      if (isLightboxOpen()) {
+        return;
+      }
+
       const targetId = e.target && e.target.id ? e.target.id : "";
       const inFind = targetId === "sfFindInput" || targetId === "sfReplaceInput";
       const inOutlineFilter = targetId === "sfOutlineFilter";
@@ -533,11 +570,6 @@ function initDocumentEvents() {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "0") {
         e.preventDefault();
         adjustFontSize(0, true);
-        return;
-      }
-
-      if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "r" || key === "p"))) {
-        e.preventDefault();
         return;
       }
 

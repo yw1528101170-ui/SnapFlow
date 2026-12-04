@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Jietu;
 
@@ -82,7 +83,7 @@ internal readonly record struct MarkdownFileStamp(long Length, DateTime LastWrit
 /// ② 不写日志到调用方，只在明确异常时记 Log，便于事后定位；
 /// ③ 编码判断、空白拒绝、原子写这些规则都在这里，窗口不需要也不允许再实现一遍。
 /// </summary>
-internal static class MarkdownFileStore
+internal static partial class MarkdownFileStore
 {
     /// <summary>超过这个字节数就切只读预览（几 MB 文本塞进 WebView2 会明显卡）。</summary>
     public const long PreviewThresholdBytes = 2L * 1024 * 1024;
@@ -665,17 +666,18 @@ internal static class MarkdownFileStore
         }
 
         var moved = 0;
-        var matches = System.Text.RegularExpressions.Regex.Matches(markdownText, @"img/([A-Za-z0-9._-]+)");
+        var matches = DraftImageRefRegex().Matches(markdownText);
         if (matches.Count == 0)
         {
             return 0;
         }
 
         var targetDir = Path.Combine(targetDocFolder, "img");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (System.Text.RegularExpressions.Match m in matches)
         {
             var name = m.Groups[1].Value;
-            if (string.IsNullOrEmpty(name) || name.Contains("..", StringComparison.Ordinal))
+            if (string.IsNullOrEmpty(name) || name.Contains("..", StringComparison.Ordinal) || !seen.Add(name))
             {
                 continue;
             }
@@ -937,4 +939,7 @@ internal static class MarkdownFileStore
     private readonly record struct PathCheck(string? Path, MarkdownFileError Error);
 
     private sealed record DraftMeta(string Path, string SavedUtc, string Encoding);
+
+    [GeneratedRegex(@"img/([A-Za-z0-9._-]+)")]
+    private static partial Regex DraftImageRefRegex();
 }

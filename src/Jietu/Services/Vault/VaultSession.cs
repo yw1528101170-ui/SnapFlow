@@ -524,30 +524,21 @@ public sealed partial class VaultSession : IDisposable
         {
             var key = _key ?? throw new InvalidOperationException("密码库已锁定，放弃本次保存。");
 
-            var payload = VaultPayloadWriter.Write(snapshot.Data);
-            try
-            {
-                // 关键：用本次实际载荷长度重算 CipherLength。快照捕获时头还是
-                // 上一次成功保存的长度——任何改变 JSON 大小的编辑（新增/删除条目、
-                // 改任意字段）都会让 SealPayload 的 AAD 一致性断言抛异常，
-                // 保存管线从此永远失败、锁定时丢掉全部未落盘编辑。
-                var header = snapshot.Header.WithPlaintextLength(payload.Length);
-                var body = VaultCrypto.SealPayload(header, key, payload);
-                var file = new byte[VaultFormat.HeaderLength + body.Length];
-                header.ToBytes().CopyTo(file, 0);
-                body.CopyTo(file, VaultFormat.HeaderLength);
+            using var payload = VaultPayloadWriter.WriteToZeroingBuffer(snapshot.Data);
+            // 关键：用本次实际载荷长度重算 CipherLength。快照捕获时头还是
+            // 上一次成功保存的长度——任何改变 JSON 大小的编辑（新增/删除条目、
+            // 改任意字段）都会让 SealPayload 的 AAD 一致性断言抛异常，
+            // 保存管线从此永远失败、锁定时丢掉全部未落盘编辑。
+            var header = snapshot.Header.WithPlaintextLength(payload.WrittenCount);
+            var file = new byte[VaultFormat.HeaderLength + payload.WrittenCount + VaultFormat.TagLength];
+            header.ToBytes().CopyTo(file, 0);
+            VaultCrypto.SealPayloadInto(header, key, payload.WrittenSpan, file.AsSpan(VaultFormat.HeaderLength));
 
-                await VaultStore.SaveAsync(_vaultPath, file, ct).ConfigureAwait(false);
+            await VaultStore.SaveAsync(_vaultPath, file, ct).ConfigureAwait(false);
 
-                // 写盘成功后才推进当前头：失败时内存里的 nonce 不该前进，
-                // 否则重试会拿一个"从未写进磁盘"的头继续用。
-                WriteHeader(header);
-            }
-            finally
-            {
-                // 明文 JSON 是本方法分配的，离开作用域前必须清零。
-                CryptographicOperations.ZeroMemory(payload);
-            }
+            // 写盘成功后才推进当前头：失败时内存里的 nonce 不该前进，
+            // 否则重试会拿一个"从未写进磁盘"的头继续用。
+            WriteHeader(header);
         }
         finally
         {

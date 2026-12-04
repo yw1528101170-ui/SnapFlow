@@ -133,15 +133,24 @@ if ($exeVersion -notlike "$Version*") {
 # 移除调试符号文件以精简安装与便携包体积
 Get-ChildItem -Path $publish -Filter "*.pdb" -Recurse | Remove-Item -Force
 
-# 5. 编译 Inno Setup 安装包
-Write-Host "[5/7] 编译 Inno Setup 安装向导程序..." -ForegroundColor Green
+# 5. 先运行二进制自测试：失败时尽早中止，避免耗时做安装包和压缩。
+Write-Host "[5/7] 运行二进制自测试验证..." -ForegroundColor Green
+$testExe = Join-Path $publish "SnapFlow.exe"
+$testProc = Start-Process -FilePath $testExe -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
+if ($testProc.ExitCode -ne 0) {
+    throw "自测试失败！退出码: $($testProc.ExitCode)"
+}
+Write-Host "  -> 二进制自测试全部通过！" -ForegroundColor Green
+
+# 6. 编译 Inno Setup 安装包
+Write-Host "[6/7] 编译 Inno Setup 安装向导程序..." -ForegroundColor Green
 & $iscc "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "Jietu.iss")
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup 编译失败，退出码: $LASTEXITCODE"
 }
 
-# 6. 打包免安装绿色便携版 (Portable ZIP)
-Write-Host "[6/7] 制作免安装绿色便携版 (ZIP)..." -ForegroundColor Green
+# 7. 打包免安装绿色便携版 (Portable ZIP)
+Write-Host "[7/7] 制作免安装绿色便携版 (ZIP)..." -ForegroundColor Green
 if (Test-Path $tempPortable) {
     Remove-Item -Recurse -Force (Split-Path -Parent $tempPortable)
 }
@@ -168,16 +177,7 @@ Compress-Archive -Path "$tempPortable\*" -DestinationPath $portableZip -Compress
 # 清理临时便携目录
 Remove-Item -Recurse -Force (Split-Path -Parent $tempPortable)
 
-# 7. 运行自测试验证发布物质量
-Write-Host "[7/7] 运行二进制自测试验证..." -ForegroundColor Green
-$testExe = Join-Path $publish "SnapFlow.exe"
-$testProc = Start-Process -FilePath $testExe -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
-if ($testProc.ExitCode -ne 0) {
-    throw "自测试失败！退出码: $($testProc.ExitCode)"
-}
-Write-Host "  -> 二进制自测试全部通过！" -ForegroundColor Green
-
-# 8. 生成 SHA256 校验清单
+# 8. 生成 SHA256 校验清单（UTF-8 无 BOM，兼容 sha256sum -c）
 Write-Host "计算 SHA256 校验值..." -ForegroundColor Green
 $shaFile = Join-Path $dist "SHA256SUMS.txt"
 $checksumLines = @()
@@ -186,7 +186,8 @@ foreach ($file in $releaseFiles) {
     $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLower()
     $checksumLines += "$hash  $($file.Name)"
 }
-$checksumLines | Set-Content -Path $shaFile -Encoding UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllLines($shaFile, $checksumLines, $utf8NoBom)
 
 # 9. 生成发布说明 Release Notes（v{VERSION} 占位符替换为实际版本号后附上校验哈希）
 $rnSrc = Join-Path $PSScriptRoot "RELEASE_NOTES.md"

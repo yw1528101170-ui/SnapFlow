@@ -78,7 +78,7 @@
 
 | 检查项 | 覆盖内容 | 执行入口 |
 | :--- | :--- | :--- |
-| 单元测试 | 密码库加解密/格式/回收站/恢复、Markdown 读写/会话/离线资源、剪贴板/历史、诊断脱敏、OSD 与选区几何逻辑等（284 项） | `dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release` |
+| 单元测试 | 密码库加解密/格式/回收站/恢复、Markdown 读写/会话/离线资源、剪贴板/历史、诊断脱敏、OSD 与选区几何逻辑等（286 项） | `dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release` |
 | 宿主页无头冒烟 | Node DOM 桩验证 Markdown 宿主页模块主流程（14 项断言） | `node scripts/markdown-page-smoke.js` |
 | 窗口 UI 冒烟 | UIAutomation 验证 `--dev` 启动后主窗口挂载与优雅退出 | `.\scripts\ui-smoke.ps1` |
 | 二进制内置自检 | 互操作结构体布局、热键解析、剪贴板隐私排除、图像与密码库契约 | `SnapFlow.exe --self-test` |

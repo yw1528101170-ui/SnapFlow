@@ -107,14 +107,14 @@ async function pairIfNeeded(token) {
     return sendNative({ type: "hello", token, name: `${browser} · SnapFlow 扩展` }, PAIR_TIMEOUT_MS);
 }
 
-async function fetchLogins(url) {
+async function fetchLogins(url, { preserveOnError = false } = {}) {
     const token = await getToken();
 
     let status;
     try {
         status = await sendNative({ type: "status" });
     } catch (err) {
-        clearList();
+        if (!preserveOnError) clearList();
         disconnectedHint(err.message || err);
         return null;
     }
@@ -128,13 +128,13 @@ async function fetchLogins(url) {
     try {
         result = await sendNative({ type: "get-logins", token, url });
     } catch (err) {
-        clearList();
+        if (!preserveOnError) clearList();
         disconnectedHint(err.message || err);
         return null;
     }
     if (result.type === "error") {
-        clearList();
         if (result.reason === "not-paired") {
+            clearList();
             // 首次连接：走关联确认（桌面端会弹窗）。
             let paired;
             try {
@@ -166,6 +166,7 @@ async function fetchLogins(url) {
                 return null;
             }
         } else {
+            if (!preserveOnError) clearList();
             const hint = describeBridgeError(result);
             if (hint === null) {
                 clearList();
@@ -178,7 +179,7 @@ async function fetchLogins(url) {
     }
 
     if (result.type !== "logins") {
-        clearList();
+        if (!preserveOnError) clearList();
         setDot("err", "错误");
         setHint(describeBridgeError(result) || "桌面端返回异常。");
         return null;
@@ -195,6 +196,16 @@ async function fetchLogins(url) {
 
     setDot("ok", "已连接");
     return result.entries;
+}
+
+async function verifyTabOrigin(tabId) {
+    if (!tabId || !activeTab?.url) return null;
+    const currentTab = await chrome.tabs.get(tabId);
+    if (!currentTab?.url) return null;
+    if (new URL(currentTab.url).origin !== new URL(activeTab.url).origin) {
+        return null;
+    }
+    return currentTab.url;
 }
 
 let activeTab = null;
@@ -223,6 +234,8 @@ function startTotpTicker() {
             const next = Number(el.dataset.ttl || "0") - 1;
             if (next <= 0) {
                 expired = true;
+                el.dataset.ttl = "0";
+                el.textContent = "0s";
             } else {
                 el.dataset.ttl = String(next);
                 el.textContent = `${next}s`;
@@ -231,7 +244,7 @@ function startTotpTicker() {
         if (expired && activeTab?.url) {
             stopTotpTicker();
             try {
-                const entries = await fetchLogins(activeTab.url);
+                const entries = await fetchLogins(activeTab.url, { preserveOnError: true });
                 if (entries !== null) {
                     renderEntries(entries, activeTab.id);
                 }
@@ -273,7 +286,8 @@ function renderEntries(entries, tabId) {
             codeSpan.textContent = formatTotp(entry.totpCode);
             const ttlSpan = document.createElement("span");
             ttlSpan.className = "totp-ttl";
-            const ttl = Number(entry.totpRemainingSeconds || 30);
+            const rawTtl = entry.totpRemainingSeconds == null ? 30 : Math.max(1, Number(entry.totpRemainingSeconds) || 0);
+            const ttl = Number.isFinite(rawTtl) ? rawTtl : 30;
             ttlSpan.dataset.ttl = String(ttl);
             ttlSpan.textContent = `${ttl}s`;
             const copyTotp = document.createElement("button");
@@ -300,35 +314,39 @@ function renderEntries(entries, tabId) {
         button.className = "fill-btn";
         button.textContent = "填充";
         button.addEventListener("click", async () => {
+            if (button.disabled) return;
+            button.disabled = true;
             try {
-                // 填充前二次校验标签页当前 URL，防止弹窗打开期间页面重定向跨站注入凭据（TOCTOU）。
-                const currentTab = await chrome.tabs.get(tabId);
-                if (!currentTab?.url || !activeTab?.url || new URL(currentTab.url).origin !== new URL(activeTab.url).origin) {
+                // 填充前二次校验标签页当前 URL 与页面内部 origin，防止弹窗打开期间页面重定向跨站注入凭据（TOCTOU）。
+                const verifiedUrl = await verifyTabOrigin(tabId);
+                if (!verifiedUrl) {
                     button.textContent = "已拦截";
+                    button.disabled = false;
                     setHint("页面地址已发生变化，已阻止填充以防跨站泄漏。");
                     return;
                 }
+                const expectedOrigin = new URL(verifiedUrl).origin;
 
-                // 按需注入：先注入填充脚本（定义 window.__snapflowFill），
-                // 再调用填充入口。不再依赖常驻 content script。
                 await chrome.scripting.executeScript({
                     target: { tabId },
                     files: ["content.js"],
                 });
                 const injection = await chrome.scripting.executeScript({
                     target: { tabId },
-                    func: (username, password) => window.__snapflowFill(username, password),
-                    args: [entry.username, entry.password],
+                    func: (username, password, origin) => window.__snapflowFill(username, password, origin),
+                    args: [entry.username, entry.password, expectedOrigin],
                 });
                 const result = injection?.[0]?.result;
                 button.textContent = result?.ok ? "已填 ✓" : "失败";
                 if (result?.ok === false && result?.error) {
+                    button.disabled = false;
                     setHint(esc(result.error));
                     return;
                 }
             } catch {
                 // 浏览器内置页（chrome://、Web Store 等）不可注入。
                 button.textContent = "失败";
+                button.disabled = false;
                 setHint("这个页面无法注入填充脚本；请确认当前页面是普通网页而不是浏览器内置页面。");
                 return;
             }
@@ -374,13 +392,21 @@ document.getElementById("toggleSave").addEventListener("click", () => {
     panel.hidden = !panel.hidden;
 });
 
-document.getElementById("readFormBtn").addEventListener("click", async () => {
-    if (!activeTab?.id) return;
+document.getElementById("readFormBtn").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (!activeTab?.id || btn.disabled) return;
+    btn.disabled = true;
     try {
+        const verifiedUrl = await verifyTabOrigin(activeTab.id);
+        if (!verifiedUrl) {
+            setHint("页面地址已发生变化，已取消读取表单。");
+            return;
+        }
         await chrome.scripting.executeScript({ target: { tabId: activeTab.id }, files: ["content.js"] });
         const res = await chrome.scripting.executeScript({
             target: { tabId: activeTab.id },
-            func: () => window.__snapflowRead(),
+            func: (origin) => window.__snapflowRead(origin),
+            args: [new URL(verifiedUrl).origin],
         });
         const data = res?.[0]?.result;
         if (!data?.ok) {
@@ -392,6 +418,8 @@ document.getElementById("readFormBtn").addEventListener("click", async () => {
         setHint("");
     } catch {
         setHint("无法从当前页面读取表单（可能是浏览器受限页面）。");
+    } finally {
+        btn.disabled = false;
     }
 });
 
@@ -404,8 +432,9 @@ document.getElementById("useGenBtn").addEventListener("click", () => {
     }
 });
 
-document.getElementById("saveSubmitBtn").addEventListener("click", async () => {
-    if (!activeTab?.url) return;
+document.getElementById("saveSubmitBtn").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (!activeTab?.url || !activeTab?.id || btn.disabled) return;
     const title = document.getElementById("saveTitle").value.trim();
     const username = document.getElementById("saveUser").value.trim();
     const password = document.getElementById("savePass").value;
@@ -414,13 +443,19 @@ document.getElementById("saveSubmitBtn").addEventListener("click", async () => {
         return;
     }
 
+    btn.disabled = true;
     try {
+        const verifiedUrl = await verifyTabOrigin(activeTab.id);
+        if (!verifiedUrl) {
+            setHint("页面地址已发生变化，已取消保存以防站点错配。");
+            return;
+        }
         const token = await getToken();
         const res = await sendNative({
             type: "save-login",
             token,
             title,
-            url: activeTab.url,
+            url: verifiedUrl,
             username,
             password,
         });
@@ -428,7 +463,7 @@ document.getElementById("saveSubmitBtn").addEventListener("click", async () => {
             document.getElementById("savePanel").hidden = true;
             document.getElementById("savePass").value = "";
             setHint(res.created ? "已保存到 SnapFlow 密码库。" : "已更新匹配条目密码。");
-            const entries = await fetchLogins(activeTab.url);
+            const entries = await fetchLogins(verifiedUrl, { preserveOnError: true });
             if (entries !== null) renderEntries(entries, activeTab.id);
         } else if (res.locked) {
             setHint("密码库已锁定，请先在桌面端解锁（Alt+P）再保存。");
@@ -437,10 +472,15 @@ document.getElementById("saveSubmitBtn").addEventListener("click", async () => {
         }
     } catch (err) {
         disconnectedHint(err.message || err);
+    } finally {
+        btn.disabled = false;
     }
 });
 
-document.getElementById("genBtn").addEventListener("click", async () => {
+document.getElementById("genBtn").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
     const kind = document.getElementById("genKind").value;
     // 词数与桌面端推荐口径一致（6 词 ≈ 77 bit）。
     const request = kind === "phrase" ? { type: "generate", words: 6 } : { type: "generate", length: 16 };
@@ -456,6 +496,8 @@ document.getElementById("genBtn").addEventListener("click", async () => {
     } catch {
         document.getElementById("genOut").value = "";
         setHint("生成失败：桌面端未连接");
+    } finally {
+        btn.disabled = false;
     }
 });
 

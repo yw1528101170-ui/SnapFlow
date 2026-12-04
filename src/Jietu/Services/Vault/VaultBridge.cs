@@ -1,6 +1,8 @@
+using System.Buffers;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using Microsoft.UI.Dispatching;
 
@@ -183,10 +185,13 @@ internal sealed class VaultBridge : IDisposable
             {
                 pipe = CreatePipe();
                 await pipe.WaitForConnectionAsync(ct);
-                _ = Task.Run(() => HandleClientAsync(pipe, ct), ct);
+                var clientPipe = pipe;
+                pipe = null;
+                _ = Task.Run(() => HandleClientAsync(clientPipe, ct), CancellationToken.None);
             }
             catch (OperationCanceledException)
             {
+                pipe?.Dispose();
                 break;
             }
             catch (Exception ex)
@@ -205,16 +210,20 @@ internal sealed class VaultBridge : IDisposable
         }
     }
 
-    /// <summary>管道 ACL：只允许当前用户完全控制（自定义 SD 取代默认 DACL，其余账户无任何权限）。</summary>
-    private static NamedPipeServerStream CreatePipe()
+    private static readonly Lazy<PipeSecurity> CurrentUserPipeSecurity = new(() =>
     {
         var security = new PipeSecurity();
-        var identity = WindowsIdentity.GetCurrent();
+        using var identity = WindowsIdentity.GetCurrent();
         security.AddAccessRule(new PipeAccessRule(
             identity.User!,
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
+        return security;
+    });
 
+    /// <summary>管道 ACL：只允许当前用户完全控制（自定义 SD 取代默认 DACL，其余账户无任何权限）。</summary>
+    private static NamedPipeServerStream CreatePipe()
+    {
         // 注意：CurrentUserOnly 与自定义 PipeSecurity 互斥（运行时校验拒绝）；
         // 同用户限制由显式 DACL 承担。
         return NamedPipeServerStreamAcl.Create(
@@ -225,19 +234,24 @@ internal sealed class VaultBridge : IDisposable
             PipeOptions.Asynchronous,
             0,
             0,
-            security);
+            CurrentUserPipeSecurity.Value);
     }
 
     private const int MaxPipeLineBytes = 1024 * 1024;
+    private static readonly JsonSerializerOptions CamelJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
 
     private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken ct)
     {
         try
         {
-            await using var writer = new StreamWriter(pipe, System.Text.Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
+            await using var writer = new StreamWriter(pipe, Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
+            var reader = new PipeLineReader(pipe, MaxPipeLineBytes);
             while (!ct.IsCancellationRequested && pipe.IsConnected)
             {
-                var line = await ReadLineBoundedAsync(pipe, MaxPipeLineBytes, ct);
+                var line = await reader.ReadLineAsync(ct);
                 if (line == null)
                 {
                     return;
@@ -270,35 +284,49 @@ internal sealed class VaultBridge : IDisposable
         }
     }
 
-    private static async Task<string?> ReadLineBoundedAsync(Stream stream, int maxBytes, CancellationToken ct)
+    /// <summary>按 4KB 块缓冲读取以 \n 结尾的请求行，跨消息保留余下字节且强制限长。</summary>
+    private sealed class PipeLineReader(Stream stream, int maxBytes)
     {
-        using var ms = new MemoryStream();
-        var single = new byte[1];
-        while (true)
+        private readonly byte[] _chunk = new byte[4096];
+        private int _pos;
+        private int _len;
+
+        public async Task<string?> ReadLineAsync(CancellationToken ct)
         {
-            var n = await stream.ReadAsync(single.AsMemory(0, 1), ct);
-            if (n == 0)
+            using var ms = new MemoryStream();
+            while (true)
             {
-                return ms.Length == 0 ? null : System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
-            }
+                if (_pos >= _len)
+                {
+                    _pos = 0;
+                    _len = await stream.ReadAsync(_chunk.AsMemory(0, _chunk.Length), ct);
+                    if (_len == 0)
+                    {
+                        return ms.Length == 0 ? null : Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                    }
+                }
 
-            var b = single[0];
-            if (b == '\n')
-            {
-                return System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
-            }
+                while (_pos < _len)
+                {
+                    var b = _chunk[_pos++];
+                    if (b == '\n')
+                    {
+                        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                    }
 
-            if (b == '\r')
-            {
-                continue;
-            }
+                    if (b == '\r')
+                    {
+                        continue;
+                    }
 
-            if (ms.Length >= maxBytes)
-            {
-                return string.Empty;
-            }
+                    if (ms.Length >= maxBytes)
+                    {
+                        return string.Empty;
+                    }
 
-            ms.WriteByte(b);
+                    ms.WriteByte(b);
+                }
+            }
         }
     }
 
@@ -500,8 +528,9 @@ internal sealed class VaultBridge : IDisposable
                 return new LoginsOutcome(null, null, null, true, []);
             }
 
-            if (token is not { Length: >= 32 }
-                || v.Data?.TrustedBrowsers.Any(b => b.TokenHash == Hashing.OfText(token)) != true)
+            var tokenHash = token is { Length: >= 32 } ? Hashing.OfText(token) : null;
+            if (tokenHash == null
+                || v.Data?.TrustedBrowsers.Any(b => b.TokenHash == tokenHash) != true)
             {
                 return new LoginsOutcome(VaultAuditResult.NotPaired, "not-paired", null, false, []);
             }
@@ -612,8 +641,9 @@ internal sealed class VaultBridge : IDisposable
                 return new SaveLoginOutcome(null, null, null, true, false);
             }
 
-            if (token is not { Length: >= 32 }
-                || v.Data?.TrustedBrowsers.Any(b => b.TokenHash == Hashing.OfText(token)) != true)
+            var tokenHash = token is { Length: >= 32 } ? Hashing.OfText(token) : null;
+            if (tokenHash == null
+                || v.Data?.TrustedBrowsers.Any(b => b.TokenHash == tokenHash) != true)
             {
                 return new SaveLoginOutcome(VaultAuditResult.NotPaired, "not-paired", null, false, false);
             }
@@ -740,7 +770,7 @@ internal sealed class VaultBridge : IDisposable
     private static string Error(string reason) => Json(new { type = "error", reason });
 
     private static string Json(object payload)
-        => JsonSerializer.Serialize(payload, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        => JsonSerializer.Serialize(payload, CamelJsonOptions);
 
     public void Dispose()
     {

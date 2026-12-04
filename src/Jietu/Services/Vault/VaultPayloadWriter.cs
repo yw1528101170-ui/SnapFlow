@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Jietu;
@@ -18,13 +19,20 @@ public static class VaultPayloadWriter
     /// <summary>整库序列化为 UTF-8 JSON 字节。返回值是明文，谁分配谁清零。</summary>
     public static byte[] Write(VaultData data)
     {
+        using var buffer = WriteToZeroingBuffer(data);
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    internal static ZeroingBufferWriter WriteToZeroingBuffer(VaultData data)
+    {
         ArgumentNullException.ThrowIfNull(data);
 
         // 5000 条约 1MB：给个按条目数估算的初值，避免反复扩容拷贝明文。
         var capacity = Math.Max(1024, data.Entries.Count * 256 + data.RecycleBin.Count * 128);
-        var buffer = new ArrayBufferWriter<byte>(capacity);
-        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false }))
+        var buffer = new ZeroingBufferWriter(capacity);
+        try
         {
+            using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false });
             writer.WriteStartObject();
             writer.WriteNumber("schemaVersion", data.SchemaVersion);
 
@@ -63,9 +71,74 @@ public static class VaultPayloadWriter
             writer.WriteNumber("clipboardClearSeconds", data.ClipboardClearSeconds);
             writer.WriteEndObject();
             writer.Flush();
+            return buffer;
+        }
+        catch
+        {
+            buffer.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 可清零的顺序写入缓冲区：扩容及 Dispose 时强制对内部数组执行 ZeroMemory，
+    /// 防止 Utf8JsonWriter 中间缓冲区把明文密码/TOTP 遗留在托管堆或 LOH。
+    /// </summary>
+    internal sealed class ZeroingBufferWriter : IBufferWriter<byte>, IDisposable
+    {
+        private byte[] _buffer;
+        private int _written;
+
+        public ZeroingBufferWriter(int initialCapacity)
+        {
+            _buffer = new byte[Math.Max(256, initialCapacity)];
         }
 
-        return buffer.WrittenSpan.ToArray();
+        public int WrittenCount => _written;
+        public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
+
+        public void Advance(int count)
+        {
+            if (count < 0 || _written + count > _buffer.Length)
+            {
+                throw new ArgumentOutOfRangeException(nameof(count));
+            }
+
+            _written += count;
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsMemory(_written);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsSpan(_written);
+        }
+
+        private void EnsureCapacity(int sizeHint)
+        {
+            var needed = Math.Max(sizeHint, 1);
+            if (_buffer.Length - _written >= needed)
+            {
+                return;
+            }
+
+            var nextSize = Math.Max(_buffer.Length * 2, _written + needed);
+            var next = new byte[nextSize];
+            _buffer.AsSpan(0, _written).CopyTo(next);
+            CryptographicOperations.ZeroMemory(_buffer);
+            _buffer = next;
+        }
+
+        public void Dispose()
+        {
+            CryptographicOperations.ZeroMemory(_buffer);
+            _written = 0;
+        }
     }
 
     private static void WriteEntry(Utf8JsonWriter writer, VaultEntry entry)

@@ -109,6 +109,23 @@ public static class VaultCrypto
             throw new ArgumentException("载荷不能为空。", nameof(payloadJson));
         }
 
+        var body = new byte[payloadJson.Length + VaultFormat.TagLength];
+        SealPayloadInto(header, key, payloadJson, body);
+        return body;
+    }
+
+    internal static void SealPayloadInto(
+        VaultHeader header,
+        VaultKey key,
+        ReadOnlySpan<byte> payloadJson,
+        Span<byte> destinationBody)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (payloadJson.Length == 0)
+        {
+            throw new ArgumentException("载荷不能为空。", nameof(payloadJson));
+        }
+
         var expected = (uint)(payloadJson.Length + VaultFormat.TagLength);
         if (header.CipherLength != expected)
         {
@@ -117,7 +134,11 @@ public static class VaultCrypto
                 nameof(header));
         }
 
-        var body = new byte[payloadJson.Length + VaultFormat.TagLength];
+        if (destinationBody.Length != (int)expected)
+        {
+            throw new ArgumentException("目标缓冲区长度与期望密文长度不一致。", nameof(destinationBody));
+        }
+
         var aad = VaultFormat.BuildAad(header);
         try
         {
@@ -126,15 +147,14 @@ public static class VaultCrypto
             aes.Encrypt(
                 header.Nonce,
                 payloadJson,
-                body.AsSpan(0, payloadJson.Length),
-                body.AsSpan(payloadJson.Length),
+                destinationBody[..payloadJson.Length],
+                destinationBody[payloadJson.Length..],
                 aad);
-            return body;
         }
         catch
         {
             // 加密失败时不留半截密文（虽然它不是秘密，但半截数据只会误导后续排查）。
-            CryptographicOperations.ZeroMemory(body);
+            CryptographicOperations.ZeroMemory(destinationBody);
             throw;
         }
         finally
@@ -249,23 +269,14 @@ public static class VaultCrypto
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(key);
 
-        var payload = VaultPayloadWriter.Write(data);
-        try
-        {
-            // 每次写盘必须换 nonce：同密钥下复用 nonce 会同时毁掉 GCM 的机密性与完整性
-            // （两段明文异或可还原，且可伪造任意密文）。这件事忘一次就是灾难级，
-            // 所以放在这里而不是"要求调用方先 WithFreshNonce"——不能靠记性。
-            sealedHeader = header.WithFreshNonce().WithPlaintextLength(payload.Length);
-            var body = SealPayload(sealedHeader, key, payload);
-            var file = new byte[VaultFormat.HeaderLength + body.Length];
-            sealedHeader.ToBytes().CopyTo(file, 0);
-            body.CopyTo(file, VaultFormat.HeaderLength);
-            return file;
-        }
-        finally
-        {
-            // 明文 JSON 是本方法分配的，必须在这里清零（无论成功还是异常）。
-            CryptographicOperations.ZeroMemory(payload);
-        }
+        using var payload = VaultPayloadWriter.WriteToZeroingBuffer(data);
+        // 每次写盘必须换 nonce：同密钥下复用 nonce 会同时毁掉 GCM 的机密性与完整性
+        // （两段明文异或可还原，且可伪造任意密文）。这件事忘一次就是灾难级，
+        // 所以放在这里而不是"要求调用方先 WithFreshNonce"——不能靠记性。
+        sealedHeader = header.WithFreshNonce().WithPlaintextLength(payload.WrittenCount);
+        var file = new byte[VaultFormat.HeaderLength + payload.WrittenCount + VaultFormat.TagLength];
+        sealedHeader.ToBytes().CopyTo(file, 0);
+        SealPayloadInto(sealedHeader, key, payload.WrittenSpan, file.AsSpan(VaultFormat.HeaderLength));
+        return file;
     }
 }

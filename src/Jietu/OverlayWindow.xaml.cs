@@ -92,6 +92,7 @@ public sealed partial class OverlayWindow : Window
     private readonly Border[] _swatchRings = new Border[Palette.Length];
     private readonly SolidColorBrush _glyphOffBrush = new(Color.FromArgb(242, 255, 255, 255));
     private readonly SolidColorBrush _glyphOnBrush = new(Microsoft.UI.Colors.White);
+    private RectangleGeometry? _inkClipGeometry;
     private readonly byte[] _loupePixels = new byte[LoupePixels * LoupePixels * 4];
     private WriteableBitmap? _loupeBitmap;
     private readonly SolidColorBrush _loupeColorBrush = new(Color.FromArgb(255, 0, 0, 0));
@@ -817,28 +818,26 @@ public sealed partial class OverlayWindow : Window
 
     private int HitHandle(Point dip)
     {
-        var points = HandlePoints();
-        for (var i = 0; i < points.Length; i++)
-        {
-            if (Math.Abs(dip.X - points[i].X) <= 10 && Math.Abs(dip.Y - points[i].Y) <= 10)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private Point[] HandlePoints()
-    {
         var x = _selX;
         var y = _selY;
         var r = _selX + _selW;
         var b = _selY + _selH;
         var mx = x + _selW / 2;
         var my = y + _selH / 2;
-        return [new(x, y), new(mx, y), new(r, y), new(x, my), new(r, my), new(x, b), new(mx, b), new(r, b)];
+
+        if (NearHandle(dip, x, y)) return 0;
+        if (NearHandle(dip, mx, y)) return 1;
+        if (NearHandle(dip, r, y)) return 2;
+        if (NearHandle(dip, x, my)) return 3;
+        if (NearHandle(dip, r, my)) return 4;
+        if (NearHandle(dip, x, b)) return 5;
+        if (NearHandle(dip, mx, b)) return 6;
+        if (NearHandle(dip, r, b)) return 7;
+        return -1;
     }
+
+    private static bool NearHandle(Point dip, double hx, double hy)
+        => Math.Abs(dip.X - hx) <= 10 && Math.Abs(dip.Y - hy) <= 10;
 
     private Point ClampToSelection(Point dip)
     {
@@ -907,19 +906,64 @@ public sealed partial class OverlayWindow : Window
             return;
         }
 
-        Ink.Clip = new RectangleGeometry { Rect = new Rect(x, y, w, h) };
+        var rect = new Rect(x, y, w, h);
+        if (_inkClipGeometry == null)
+        {
+            _inkClipGeometry = new RectangleGeometry { Rect = rect };
+        }
+        else
+        {
+            _inkClipGeometry.Rect = rect;
+        }
+
+        if (!ReferenceEquals(Ink.Clip, _inkClipGeometry))
+        {
+            Ink.Clip = _inkClipGeometry;
+        }
     }
 
     private void PlaceHandles()
     {
-        var points = HandlePoints();
-        var show = _locked ? Visibility.Visible : Visibility.Collapsed;
-        for (var i = 0; i < _handles.Length; i++)
+        if (!_locked)
         {
-            _handles[i].Visibility = show;
-            Canvas.SetLeft(_handles[i], points[i].X - 4.5);
-            Canvas.SetTop(_handles[i], points[i].Y - 4.5);
+            if (_handles[0].Visibility != Visibility.Collapsed)
+            {
+                for (var i = 0; i < _handles.Length; i++)
+                {
+                    _handles[i].Visibility = Visibility.Collapsed;
+                }
+            }
+
+            return;
         }
+
+        var x = _selX;
+        var y = _selY;
+        var r = _selX + _selW;
+        var b = _selY + _selH;
+        var mx = x + _selW / 2;
+        var my = y + _selH / 2;
+
+        SetHandle(0, x, y);
+        SetHandle(1, mx, y);
+        SetHandle(2, r, y);
+        SetHandle(3, x, my);
+        SetHandle(4, r, my);
+        SetHandle(5, x, b);
+        SetHandle(6, mx, b);
+        SetHandle(7, r, b);
+    }
+
+    private void SetHandle(int index, double hx, double hy)
+    {
+        var handle = _handles[index];
+        if (handle.Visibility != Visibility.Visible)
+        {
+            handle.Visibility = Visibility.Visible;
+        }
+
+        Canvas.SetLeft(handle, hx - 4.5);
+        Canvas.SetTop(handle, hy - 4.5);
     }
 
     private void PlaceToolbar()
@@ -965,8 +1009,13 @@ public sealed partial class OverlayWindow : Window
 
     private void CheckBarcodeAsync()
     {
-        _barcodeCts?.Cancel();
+        var prev = _barcodeCts;
         _barcodeCts = new CancellationTokenSource();
+        if (prev != null)
+        {
+            prev.Cancel();
+            prev.Dispose();
+        }
         var ct = _barcodeCts.Token;
 
         if (_current is not PixelRect rect || rect.Width < 20 || rect.Height < 20)
@@ -1921,6 +1970,7 @@ public sealed partial class OverlayWindow : Window
         _dragging = false;
         _hintTimer?.Stop();
         ResetLiveMosaic();
+        ClearInkSessionCaches();
         Ink.Children.Clear();
         TempInk.Children.Clear();
         _hiding = true;

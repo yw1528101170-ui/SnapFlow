@@ -116,7 +116,7 @@ internal static class CaptureService
         {
             try
             {
-                var gdi = CaptureWithGdi(monitor);
+                var gdi = await Task.Run(() => CaptureWithGdi(monitor));
                 // 最后一层兜底也不能把全黑图当成功返回：锁屏/UAC/受保护内容下 BitBlt 会成功但画面全黑，
                 // 交给上层提示失败，而不是静默产出黑图。
                 if (ImageBytes.IsMostlyBlank(gdi.Bitmap))
@@ -441,7 +441,10 @@ internal static class CaptureService
 
             pool.FrameArrived += OnFrame;
             session.StartCapture();
-            var finished = await Task.WhenAny(completion.Task, Task.Delay(TimeSpan.FromSeconds(2)));
+            using var delayCts = new CancellationTokenSource();
+            var delayTask = Task.Delay(TimeSpan.FromSeconds(2), delayCts.Token);
+            var finished = await Task.WhenAny(completion.Task, delayTask);
+            delayCts.Cancel();
             pool.FrameArrived -= OnFrame;
             if (finished != completion.Task)
             {

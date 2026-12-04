@@ -138,7 +138,17 @@ internal static class WindowPicker
             }
 
             var bounds = new WindowBounds(hwnd, rect.Left, rect.Top, rect.Width, rect.Height);
-            if (!result.Exists(item => Near(item, bounds)))
+            var duplicate = false;
+            for (var i = 0; i < result.Count; i++)
+            {
+                if (Near(result[i], bounds))
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+
+            if (!duplicate)
             {
                 result.Add(bounds);
             }

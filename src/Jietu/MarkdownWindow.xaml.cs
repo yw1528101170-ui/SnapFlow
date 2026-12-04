@@ -45,6 +45,9 @@ public sealed partial class MarkdownWindow : Window
     private bool _restoreLastDone;
     private bool _isReadOnlyDocument;
     private bool _checkingExternal;
+    private bool _dialogOpen;
+    private bool _closing;
+    private bool _syncingHostUiState;
 
     public MarkdownWindow(AppHost host)
     {
@@ -418,11 +421,21 @@ public sealed partial class MarkdownWindow : Window
 
     private void OnOutlineChanged(object sender, RoutedEventArgs e)
     {
+        if (_syncingHostUiState)
+        {
+            return;
+        }
+
         _bridge?.Post("setOutline", OutlineToggle.IsChecked == true ? "on" : "off");
     }
 
     private void OnFocusChanged(object sender, RoutedEventArgs e)
     {
+        if (_syncingHostUiState)
+        {
+            return;
+        }
+
         _bridge?.Post("setFocus", FocusToggle.IsChecked == true ? "on" : "off");
     }
 
@@ -436,11 +449,15 @@ public sealed partial class MarkdownWindow : Window
         var on = state.EndsWith(":on", StringComparison.Ordinal);
         if (state.StartsWith("outline:", StringComparison.Ordinal))
         {
-            OutlineToggle.IsChecked = on;
+            _syncingHostUiState = true;
+            try { OutlineToggle.IsChecked = on; }
+            finally { _syncingHostUiState = false; }
         }
         else if (state.StartsWith("focus:", StringComparison.Ordinal))
         {
-            FocusToggle.IsChecked = on;
+            _syncingHostUiState = true;
+            try { FocusToggle.IsChecked = on; }
+            finally { _syncingHostUiState = false; }
         }
         else if (state.StartsWith("edit:", StringComparison.Ordinal))
         {
@@ -598,12 +615,14 @@ public sealed partial class MarkdownWindow : Window
     {
         args.Handled = true;
         _bridge?.Post("openFind", "find");
+        FocusEditor();
     }
 
     private void OnReplaceShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
         _bridge?.Post("openFind", "replace");
+        FocusEditor();
     }
 
     private void OnEditShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)

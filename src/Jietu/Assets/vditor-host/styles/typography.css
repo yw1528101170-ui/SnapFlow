@@ -52,7 +52,7 @@
   transition: transform .16s ease;
 }
 
-.sf-fm[open] .sf-fm-chevron {
+.sf-fm .sf-fm-details[open] .sf-fm-chevron {
   transform: rotate(90deg);
 }
 
@@ -104,6 +104,7 @@
 /* ── 共享正文排版（.vditor-reset）───────────────────────────── */
 #sfReader.vditor-reset,
 #sfEditorHost .vditor-ir .vditor-reset,
+#sfEditorHost .vditor-wysiwyg .vditor-reset,
 #sfEditorHost .vditor-sv .vditor-reset {
   font-family: var(--sf-font-sans);
   font-size: var(--sf-font-size);
@@ -440,6 +441,7 @@ html[data-theme="dark"] .vditor-reset ::selection {
 
 #sfEditorHost .vditor-content,
 #sfEditorHost .vditor-ir,
+#sfEditorHost .vditor-wysiwyg,
 #sfEditorHost .vditor-sv {
   background: var(--sf-bg) !important;
   border: none !important;
@@ -451,6 +453,7 @@ html[data-theme="dark"] .vditor-reset ::selection {
 }
 
 #sfEditorHost .vditor-ir,
+#sfEditorHost .vditor-wysiwyg,
 #sfEditorHost .vditor-sv {
   overflow-y: auto !important;
   overflow-x: hidden !important;
@@ -458,6 +461,7 @@ html[data-theme="dark"] .vditor-reset ::selection {
 }
 
 #sfEditorHost .vditor-ir pre.vditor-reset,
+#sfEditorHost .vditor-wysiwyg .vditor-reset,
 #sfEditorHost .vditor-sv {
   background: transparent !important;
   border: 0 !important;
@@ -466,7 +470,8 @@ html[data-theme="dark"] .vditor-reset ::selection {
   min-height: 100%;
 }
 
-#sfEditorHost .vditor-ir .vditor-reset {
+#sfEditorHost .vditor-ir .vditor-reset,
+#sfEditorHost .vditor-wysiwyg .vditor-reset {
   max-width: var(--sf-measure) !important;
   margin: 0 auto !important;
   padding: 44px 40px 26vh !important;

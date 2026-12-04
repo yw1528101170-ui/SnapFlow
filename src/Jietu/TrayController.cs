@@ -73,7 +73,6 @@ internal sealed class TrayController
         if (isLeftClick && _pins.AnyGhost)
         {
             _pins.RestoreGhosts();
-            _toast.Show("已恢复贴图鼠标交互");
             return;
         }
 
@@ -127,7 +126,6 @@ internal sealed class TrayController
                 break;
             case TrayCommand.RestoreGhostPins:
                 _pins.RestoreGhosts();
-                _toast.Show("已恢复贴图鼠标交互");
                 break;
             case TrayCommand.ToggleOsd:
                 _settingsApplier.ToggleOsd();

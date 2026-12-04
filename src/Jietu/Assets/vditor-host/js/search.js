@@ -1,9 +1,11 @@
 import { isComposing, post } from "./bridge.js";
+import { getEditorEditableHost } from "./editor.js";
 
 const searchState = {
   caseSensitive: false,
   wholeWord: false,
   regex: false,
+  truncated: false,
   matches: [],
   activeIndex: -1,
 };
@@ -25,10 +27,7 @@ function findBar() {
 
 function searchRoot() {
   if (deps.isEditing()) {
-    return (
-      document.querySelector("#sfEditorHost .vditor-ir .vditor-reset") ||
-      document.querySelector("#sfEditorHost .vditor-reset")
-    );
+    return getEditorEditableHost();
   }
   return document.getElementById("sfReader");
 }
@@ -88,6 +87,7 @@ function escapeRegExp(text) {
 function computeMatches(query) {
   searchState.matches = [];
   searchState.activeIndex = -1;
+  searchState.truncated = false;
 
   if (!query) {
     clearHighlights();
@@ -120,15 +120,16 @@ function computeMatches(query) {
           built.regex.lastIndex++;
           continue;
         }
+        if (ranges.length >= MAX_MATCHES) {
+          searchState.truncated = true;
+          break;
+        }
         const range = document.createRange();
         range.setStart(textNode, m.index);
         range.setEnd(textNode, m.index + m[0].length);
         ranges.push(range);
-        if (ranges.length >= MAX_MATCHES) {
-          break;
-        }
       }
-      if (ranges.length >= MAX_MATCHES) {
+      if (searchState.truncated) {
         break;
       }
     }
@@ -142,10 +143,11 @@ function computeMatches(query) {
         built.regex.lastIndex++;
         continue;
       }
-      ranges.push({ text: m[0], index: m.index });
       if (ranges.length >= MAX_MATCHES) {
+        searchState.truncated = true;
         break;
       }
+      ranges.push({ text: m[0], index: m.index });
     }
   }
 
@@ -154,7 +156,7 @@ function computeMatches(query) {
     searchState.activeIndex = 0;
   }
   paintHighlights();
-  return { ok: true, count: ranges.length };
+  return { ok: true, count: ranges.length, truncated: searchState.truncated };
 }
 
 function paintHighlights() {
@@ -210,7 +212,7 @@ function updateCounterLabel(status) {
     return;
   }
   const idx = searchState.activeIndex >= 0 ? searchState.activeIndex + 1 : 1;
-  label.textContent = `${idx} / ${total}`;
+  label.textContent = `${idx} / ${total}${searchState.truncated ? "+" : ""}`;
 }
 
 export function refreshSearch() {
@@ -377,6 +379,23 @@ function replaceRangeWithText(range, replacement) {
   }
 }
 
+function formatReplacement(query, template, range) {
+  if (!searchState.regex || !range || typeof range.toString !== "function") {
+    return template;
+  }
+  try {
+    const flags = searchState.caseSensitive ? "" : "i";
+    let pattern = query;
+    if (searchState.wholeWord) {
+      pattern = `\\b(?:${pattern})\\b`;
+    }
+    const re = new RegExp(pattern, flags);
+    return range.toString().replace(re, template);
+  } catch {
+    return template;
+  }
+}
+
 export async function replaceOne() {
   const fi = document.getElementById("sfFindInput");
   const ri = document.getElementById("sfReplaceInput");
@@ -392,17 +411,19 @@ export async function replaceOne() {
   if (!matches.length) {
     return;
   }
+  const query = fi.value.trim();
   const idx = searchState.activeIndex >= 0 && searchState.activeIndex < matches.length
     ? searchState.activeIndex
     : 0;
   const target = matches[idx];
 
   if (typeof target.startContainer === "object") {
-    if (replaceRangeWithText(target, ri.value)) {
+    const nextText = formatReplacement(query, ri.value, target);
+    if (replaceRangeWithText(target, nextText)) {
       deps.onEdited(false);
     }
   } else if (typeof window.find === "function") {
-    const found = window.find(fi.value.trim(), searchState.caseSensitive, false, true, false, false, false) === true;
+    const found = window.find(query, searchState.caseSensitive, false, true, false, false, false) === true;
     if (found && replaceRangeWithText(null, ri.value)) {
       deps.onEdited(false);
     }
@@ -432,7 +453,9 @@ export async function replaceAll() {
   // 从后往前替换，避免前面的 Range 偏移失效
   if (typeof searchState.matches[0].startContainer === "object") {
     for (let i = total - 1; i >= 0; i--) {
-      replaceRangeWithText(searchState.matches[i], ri.value);
+      const target = searchState.matches[i];
+      const nextText = formatReplacement(query, ri.value, target);
+      replaceRangeWithText(target, nextText);
     }
   } else if (typeof window.find === "function") {
     for (let i = 0; i < total; i++) {

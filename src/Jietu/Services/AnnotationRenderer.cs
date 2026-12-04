@@ -388,87 +388,174 @@ internal static class AnnotationRenderer
         radius = Math.Max(8, radius);
         block = Math.Max(4, block);
         var seen = new HashSet<long>();
-        void AddBlock(int bx, int by)
-        {
-            if (isTruncated)
-            {
-                // 已达上限：后面的瓦片全部丢弃，但仍要把 truncated 标记交给调用方提示。
-                return;
-            }
-
-            if (bx >= width || by >= height || bx + block <= 0 || by + block <= 0)
-            {
-                return;
-            }
-
-            var key = ((long)bx << 32) | (uint)by;
-            if (!seen.Add(key))
-            {
-                return;
-            }
-
-            if (blocks.Count >= MosaicBrushTileLimit)
-            {
-                isTruncated = true;
-                return;
-            }
-
-            var x0 = Math.Clamp(bx, 0, width);
-            var y0 = Math.Clamp(by, 0, height);
-            var x1 = Math.Clamp(bx + block, 0, width);
-            var y1 = Math.Clamp(by + block, 0, height);
-            long sb = 0, sg = 0, sr = 0, count = 0;
-            for (var py = y0; py < y1; py++)
-            {
-                for (var px = x0; px < x1; px++)
-                {
-                    var i = (py * width + px) * 4;
-                    sb += pixels[i];
-                    sg += pixels[i + 1];
-                    sr += pixels[i + 2];
-                    count++;
-                }
-            }
-
-            if (count == 0)
-            {
-                return;
-            }
-
-            blocks.Add(new MosaicBlock(x0, y0, x1 - x0, y1 - y0, (byte)(sb / count), (byte)(sg / count), (byte)(sr / count)));
-        }
-
-        void Stamp(int cx, int cy)
-        {
-            var left = cx - radius;
-            var top = cy - radius;
-            var bx0 = (int)Math.Floor(left / (double)block) * block;
-            var by0 = (int)Math.Floor(top / (double)block) * block;
-            for (var by = by0; by <= cy + radius; by += block)
-            {
-                for (var bx = bx0; bx <= cx + radius; bx += block)
-                {
-                    AddBlock(bx, by);
-                }
-            }
-        }
-
-        Stamp(points[0].X, points[0].Y);
-        for (var i = 1; i < points.Count; i++)
-        {
-            var a = points[i - 1];
-            var b = points[i];
-            var dist = Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y);
-            var steps = Math.Max(1, dist / Math.Max(4, radius / 2));
-            for (var step = 1; step <= steps; step++)
-            {
-                var t = step / (double)steps;
-                Stamp(a.X + (int)Math.Round((b.X - a.X) * t), a.Y + (int)Math.Round((b.Y - a.Y) * t));
-            }
-        }
-
+        MosaicBrushAppendSegment(pixels, width, height, points, 0, points.Count, radius, block, seen, blocks, out isTruncated);
         truncated = isTruncated;
         return blocks;
+    }
+
+    internal static List<MosaicBlock> MosaicBrushIncremental(
+        byte[] pixels,
+        int width,
+        int height,
+        (int X, int Y)? prevTip,
+        (int X, int Y) nextTip,
+        int radius,
+        int block,
+        HashSet<long> seen,
+        out bool truncated)
+    {
+        var blocks = new List<MosaicBlock>();
+        truncated = false;
+        if (width <= 0 || height <= 0)
+        {
+            return blocks;
+        }
+
+        radius = Math.Max(8, radius);
+        block = Math.Max(4, block);
+        if (prevTip is { } a)
+        {
+            MosaicBrushSegment(pixels, width, height, a, nextTip, radius, block, seen, blocks, out truncated);
+        }
+        else
+        {
+            MosaicBrushStamp(pixels, width, height, nextTip.X, nextTip.Y, radius, block, seen, blocks, out truncated);
+        }
+
+        return blocks;
+    }
+
+    private static void MosaicBrushAppendSegment(
+        byte[] pixels,
+        int width,
+        int height,
+        IReadOnlyList<(int X, int Y)> points,
+        int startIndex,
+        int count,
+        int radius,
+        int block,
+        HashSet<long> seen,
+        List<MosaicBlock> blocks,
+        out bool truncated)
+    {
+        truncated = false;
+        if (startIndex == 0 && count > 0)
+        {
+            MosaicBrushStamp(pixels, width, height, points[0].X, points[0].Y, radius, block, seen, blocks, out truncated);
+            startIndex = 1;
+        }
+
+        for (var i = startIndex; i < count; i++)
+        {
+            MosaicBrushSegment(pixels, width, height, points[i - 1], points[i], radius, block, seen, blocks, out var segTrunc);
+            if (segTrunc)
+            {
+                truncated = true;
+            }
+        }
+    }
+
+    private static void MosaicBrushSegment(
+        byte[] pixels,
+        int width,
+        int height,
+        (int X, int Y) a,
+        (int X, int Y) b,
+        int radius,
+        int block,
+        HashSet<long> seen,
+        List<MosaicBlock> blocks,
+        out bool truncated)
+    {
+        truncated = false;
+        var dist = Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y);
+        var steps = Math.Max(1, dist / Math.Max(4, radius / 2));
+        for (var step = 1; step <= steps; step++)
+        {
+            var t = step / (double)steps;
+            MosaicBrushStamp(
+                pixels,
+                width,
+                height,
+                a.X + (int)Math.Round((b.X - a.X) * t),
+                a.Y + (int)Math.Round((b.Y - a.Y) * t),
+                radius,
+                block,
+                seen,
+                blocks,
+                out var stampTrunc);
+            if (stampTrunc)
+            {
+                truncated = true;
+                return;
+            }
+        }
+    }
+
+    private static void MosaicBrushStamp(
+        byte[] pixels,
+        int width,
+        int height,
+        int cx,
+        int cy,
+        int radius,
+        int block,
+        HashSet<long> seen,
+        List<MosaicBlock> blocks,
+        out bool truncated)
+    {
+        truncated = false;
+        var left = cx - radius;
+        var top = cy - radius;
+        var bx0 = (int)Math.Floor(left / (double)block) * block;
+        var by0 = (int)Math.Floor(top / (double)block) * block;
+        for (var by = by0; by <= cy + radius; by += block)
+        {
+            for (var bx = bx0; bx <= cx + radius; bx += block)
+            {
+                if (bx >= width || by >= height || bx + block <= 0 || by + block <= 0)
+                {
+                    continue;
+                }
+
+                var key = ((long)bx << 32) | (uint)by;
+                if (!seen.Add(key))
+                {
+                    continue;
+                }
+
+                if (seen.Count > MosaicBrushTileLimit)
+                {
+                    seen.Remove(key);
+                    truncated = true;
+                    return;
+                }
+
+                var x0 = Math.Clamp(bx, 0, width);
+                var y0 = Math.Clamp(by, 0, height);
+                var x1 = Math.Clamp(bx + block, 0, width);
+                var y1 = Math.Clamp(by + block, 0, height);
+                long sb = 0, sg = 0, sr = 0, count = 0;
+                for (var py = y0; py < y1; py++)
+                {
+                    for (var px = x0; px < x1; px++)
+                    {
+                        var i = (py * width + px) * 4;
+                        sb += pixels[i];
+                        sg += pixels[i + 1];
+                        sr += pixels[i + 2];
+                        count++;
+                    }
+                }
+
+                if (count == 0)
+                {
+                    continue;
+                }
+
+                blocks.Add(new MosaicBlock(x0, y0, x1 - x0, y1 - y0, (byte)(sb / count), (byte)(sg / count), (byte)(sr / count)));
+            }
+        }
     }
 
     /// <summary>

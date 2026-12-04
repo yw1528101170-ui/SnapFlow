@@ -30,7 +30,10 @@ function loadEditorScript() {
     script.src = CDN + "/dist/index.min.js";
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error("无法加载编辑器脚本 index.min.js"));
+    script.onerror = () => {
+      scriptPromise = null;
+      reject(new Error("无法加载编辑器脚本 index.min.js"));
+    };
     document.head.appendChild(script);
   });
   return scriptPromise;
@@ -40,7 +43,34 @@ export function isEditorMounted() {
   return editor !== null;
 }
 
+function isPaneVisible(node) {
+  if (!node) {
+    return false;
+  }
+  if (typeof getComputedStyle === "function") {
+    const cs = getComputedStyle(node);
+    if (cs && cs.display === "none") {
+      return false;
+    }
+  }
+  return !node.style || node.style.display !== "none";
+}
+
 export function getEditorEditableHost() {
+  const candidates = [
+    ["#sfEditorHost .vditor-ir", "#sfEditorHost .vditor-ir .vditor-reset"],
+    ["#sfEditorHost .vditor-wysiwyg", "#sfEditorHost .vditor-wysiwyg .vditor-reset"],
+    ["#sfEditorHost .vditor-sv", "#sfEditorHost .vditor-sv .vditor-reset"],
+  ];
+  for (const [paneSel, resetSel] of candidates) {
+    const pane = document.querySelector(paneSel);
+    if (pane && isPaneVisible(pane)) {
+      const reset = document.querySelector(resetSel);
+      if (reset) {
+        return reset;
+      }
+    }
+  }
   return (
     document.querySelector("#sfEditorHost .vditor-ir .vditor-reset") ||
     document.querySelector("#sfEditorHost .vditor-reset")
@@ -48,15 +78,17 @@ export function getEditorEditableHost() {
 }
 
 export function getEditorScroller() {
-  const ir = document.querySelector("#sfEditorHost .vditor-ir");
-  if (ir && ir.scrollHeight > ir.clientHeight + 4) {
-    return ir;
+  const panes = [
+    document.querySelector("#sfEditorHost .vditor-ir"),
+    document.querySelector("#sfEditorHost .vditor-wysiwyg"),
+    document.querySelector("#sfEditorHost .vditor-sv"),
+  ];
+  for (const pane of panes) {
+    if (pane && isPaneVisible(pane)) {
+      return pane;
+    }
   }
-  const sv = document.querySelector("#sfEditorHost .vditor-sv");
-  if (sv && sv.scrollHeight > sv.clientHeight + 4) {
-    return sv;
-  }
-  return ir || document.querySelector("#sfEditorHost .vditor-content");
+  return document.querySelector("#sfEditorHost .vditor-ir") || document.querySelector("#sfEditorHost .vditor-content");
 }
 
 export async function ensureEditorMounted({ theme = "light", initialValue = "", onInput } = {}) {

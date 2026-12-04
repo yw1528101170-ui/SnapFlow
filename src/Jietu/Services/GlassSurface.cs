@@ -382,7 +382,7 @@ internal static class GlassSurface
         return top + (bottom - top) * ty;
     }
 
-    /// <summary>滑动窗口盒式模糊，逐通道、O(像素)。scratch 复用一份线程内缓冲，一次合成要调四次，不能每次都 new。</summary>
+    /// <summary>滑动窗口盒式模糊，三通道融合、O(像素)。scratch 复用一份线程内缓冲，一次合成要调四次，不能每次都 new。</summary>
     private static void BoxBlur(byte[] buf, int w, int h, int radius, bool horizontal)
     {
         int len = w * h * 4;
@@ -394,22 +394,29 @@ internal static class GlassSurface
             for (int y = 0; y < h; y++)
             {
                 int row = y * w * 4;
-                for (int c = 0; c < 3; c++)
+                int sumB = 0;
+                int sumG = 0;
+                int sumR = 0;
+                for (int i = -radius; i <= radius; i++)
                 {
-                    int sum = 0;
-                    for (int i = -radius; i <= radius; i++)
-                    {
-                        int sx = Math.Clamp(i, 0, w - 1);
-                        sum += buf[row + sx * 4 + c];
-                    }
+                    int o = row + Math.Clamp(i, 0, w - 1) * 4;
+                    sumB += buf[o];
+                    sumG += buf[o + 1];
+                    sumR += buf[o + 2];
+                }
 
-                    for (int x = 0; x < w; x++)
-                    {
-                        scratch[row + x * 4 + c] = (byte)(sum / window);
-                        int addX = Math.Clamp(x + radius + 1, 0, w - 1);
-                        int subX = Math.Clamp(x - radius, 0, w - 1);
-                        sum += buf[row + addX * 4 + c] - buf[row + subX * 4 + c];
-                    }
+                for (int x = 0; x < w; x++)
+                {
+                    int dst = row + x * 4;
+                    scratch[dst] = (byte)(sumB / window);
+                    scratch[dst + 1] = (byte)(sumG / window);
+                    scratch[dst + 2] = (byte)(sumR / window);
+
+                    int addO = row + Math.Clamp(x + radius + 1, 0, w - 1) * 4;
+                    int subO = row + Math.Clamp(x - radius, 0, w - 1) * 4;
+                    sumB += buf[addO] - buf[subO];
+                    sumG += buf[addO + 1] - buf[subO + 1];
+                    sumR += buf[addO + 2] - buf[subO + 2];
                 }
             }
         }
@@ -417,30 +424,34 @@ internal static class GlassSurface
         {
             for (int x = 0; x < w; x++)
             {
-                for (int c = 0; c < 3; c++)
+                int sumB = 0;
+                int sumG = 0;
+                int sumR = 0;
+                for (int i = -radius; i <= radius; i++)
                 {
-                    int sum = 0;
-                    for (int i = -radius; i <= radius; i++)
-                    {
-                        int sy = Math.Clamp(i, 0, h - 1);
-                        sum += buf[(sy * w + x) * 4 + c];
-                    }
+                    int o = (Math.Clamp(i, 0, h - 1) * w + x) * 4;
+                    sumB += buf[o];
+                    sumG += buf[o + 1];
+                    sumR += buf[o + 2];
+                }
 
-                    for (int y = 0; y < h; y++)
-                    {
-                        scratch[(y * w + x) * 4 + c] = (byte)(sum / window);
-                        int addY = Math.Clamp(y + radius + 1, 0, h - 1);
-                        int subY = Math.Clamp(y - radius, 0, h - 1);
-                        sum += buf[(addY * w + x) * 4 + c] - buf[(subY * w + x) * 4 + c];
-                    }
+                for (int y = 0; y < h; y++)
+                {
+                    int dst = (y * w + x) * 4;
+                    scratch[dst] = (byte)(sumB / window);
+                    scratch[dst + 1] = (byte)(sumG / window);
+                    scratch[dst + 2] = (byte)(sumR / window);
+
+                    int addO = (Math.Clamp(y + radius + 1, 0, h - 1) * w + x) * 4;
+                    int subO = (Math.Clamp(y - radius, 0, h - 1) * w + x) * 4;
+                    sumB += buf[addO] - buf[subO];
+                    sumG += buf[addO + 1] - buf[subO + 1];
+                    sumR += buf[addO + 2] - buf[subO + 2];
                 }
             }
         }
 
-        for (int y = 0; y < h; y++)
-        {
-            Buffer.BlockCopy(scratch, y * w * 4, buf, y * w * 4, w * 4);
-        }
+        Buffer.BlockCopy(scratch, 0, buf, 0, len);
     }
 
     /// <summary>

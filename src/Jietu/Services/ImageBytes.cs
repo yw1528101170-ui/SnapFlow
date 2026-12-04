@@ -387,17 +387,8 @@ internal static class ImageBytes
         return image;
     }
 
-    private static async Task<IRandomAccessStream> WriteStreamAsync(byte[] bytes)
-    {
-        var stream = new InMemoryRandomAccessStream();
-        using var writer = new DataWriter(stream);
-        writer.WriteBytes(bytes);
-        await writer.StoreAsync();
-        // 流要返回给调用方继续读：先解除 writer 对它的所有权，之后 Dispose writer 才不会把流一起关掉。
-        writer.DetachStream();
-        stream.Seek(0);
-        return stream;
-    }
+    private static Task<IRandomAccessStream> WriteStreamAsync(byte[] bytes)
+        => Task.FromResult(new MemoryStream(bytes, writable: false).AsRandomAccessStream());
 
     private static async Task<byte[]> ReadStreamAsync(IRandomAccessStream stream)
     {

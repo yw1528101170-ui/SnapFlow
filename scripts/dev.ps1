@@ -250,7 +250,9 @@ function Get-SourceSignature {
     $files = Get-ChildItem -LiteralPath $sourceDir -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object {
             $_.FullName -notmatch '\\(bin|obj)\\' -and
-            $_.Extension -in @('.cs', '.xaml', '.csproj', '.manifest', '.ico', '.json')
+            $_.FullName -notmatch '\\Assets\\vditor\\' -and
+            ($_.Extension -in @('.cs', '.xaml', '.csproj', '.manifest', '.ico', '.json') -or
+             ($_.FullName -match '\\Assets\\vditor-host\\' -and $_.Extension -in @('.html', '.js', '.css')))
         } |
         Sort-Object FullName
 

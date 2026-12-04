@@ -16,13 +16,25 @@ internal static class TranslateService
 
         try
         {
-            var hasChinese = text.Any(c => c >= 0x4E00 && c <= 0x9FFF);
+            var hasChinese = false;
+            foreach (var c in text)
+            {
+                if (c is >= (char)0x4E00 and <= (char)0x9FFF)
+                {
+                    hasChinese = true;
+                    break;
+                }
+            }
             var targetLang = hasChinese ? "en" : "zh-CN";
             // 文本放 POST 请求体而不是 URL 查询串：GET 的 q= 参数会进入代理/网关的访问日志，
             // 把屏幕上 OCR 出的敏感内容泄露给网络中间层。gtx 端点对两种方式等价接受。
             var url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={targetLang}&dt=t";
             using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["q"] = text });
-            var response = await Http.PostAsync(url, content);
+            using var response = await Http.PostAsync(url, content);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
             var body = await response.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(body);
             if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)

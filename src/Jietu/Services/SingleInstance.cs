@@ -156,7 +156,7 @@ internal static class SingleInstance
     private static NamedPipeServerStream CreatePipe()
     {
         var security = new PipeSecurity();
-        var identity = WindowsIdentity.GetCurrent();
+        using var identity = WindowsIdentity.GetCurrent();
         security.AddAccessRule(new PipeAccessRule(
             identity.User!,
             PipeAccessRights.FullControl,

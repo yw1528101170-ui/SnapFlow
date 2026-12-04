@@ -1,8 +1,12 @@
+import { getEditorEditableHost, getEditorScroller } from "./editor.js";
+
 let outlineTimer = null;
 let headingCache = [];
 let rowCache = [];
 let activeHeading = -1;
+let smoothScrollUntil = 0;
 const collapsedIndices = new Set();
+const collapsedKeys = new Set();
 
 function isEditingMode() {
   return document.body.classList.contains("sf-editing");
@@ -10,21 +14,14 @@ function isEditingMode() {
 
 function activeRoot() {
   if (isEditingMode()) {
-    return (
-      document.querySelector("#sfEditorHost .vditor-ir .vditor-reset") ||
-      document.querySelector("#sfEditorHost .vditor-reset")
-    );
+    return getEditorEditableHost();
   }
   return document.getElementById("sfReader");
 }
 
 function activeScroller() {
   if (isEditingMode()) {
-    return (
-      document.querySelector("#sfEditorHost .vditor-ir") ||
-      document.querySelector("#sfEditorHost .vditor-sv") ||
-      document.querySelector("#sfEditorHost .vditor-content")
-    );
+    return getEditorScroller();
   }
   return document.getElementById("sfReaderScroll");
 }
@@ -68,6 +65,9 @@ function headingLabel(node) {
 }
 
 export function scheduleOutline() {
+  if (!document.body.classList.contains("sf-outline-open")) {
+    return;
+  }
   if (outlineTimer) {
     clearTimeout(outlineTimer);
   }
@@ -75,6 +75,9 @@ export function scheduleOutline() {
 }
 
 export function buildOutline() {
+  if (!document.body.classList.contains("sf-outline-open")) {
+    return;
+  }
   const list = document.getElementById("sfOutlineList");
   const count = document.getElementById("sfOutlineCount");
   if (!list) {
@@ -99,11 +102,20 @@ export function buildOutline() {
   }
 
   const levels = headingCache.map((n) => Number((n.tagName || "H1").slice(1)) || 1);
+  const seenCounts = new Map();
 
   for (let i = 0; i < headingCache.length; i++) {
     const level = Math.min(6, Math.max(1, levels[i]));
     const hasChildren = i + 1 < levels.length && levels[i + 1] > level;
     const label = headingLabel(headingCache[i]) || "（空标题）";
+    const baseKey = `${level}:${label}`;
+    const occ = seenCounts.get(baseKey) || 0;
+    seenCounts.set(baseKey, occ + 1);
+    const key = `${baseKey}#${occ}`;
+    const isCollapsed = hasChildren && collapsedKeys.has(key);
+    if (isCollapsed) {
+      collapsedIndices.add(i);
+    }
 
     const row = document.createElement("div");
     row.className = "sf-outline-row";
@@ -111,8 +123,10 @@ export function buildOutline() {
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "sf-outline-toggle" + (hasChildren ? "" : " is-leaf");
-    toggle.textContent = "▾";
+    toggle.textContent = isCollapsed ? "▸" : "▾";
     toggle.title = "折叠/展开子标题";
+    toggle.setAttribute("aria-label", isCollapsed ? `展开 ${label} 子标题` : `折叠 ${label} 子标题`);
+    toggle.setAttribute("aria-expanded", hasChildren ? (isCollapsed ? "false" : "true") : "false");
     toggle.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!hasChildren) {
@@ -120,10 +134,16 @@ export function buildOutline() {
       }
       if (collapsedIndices.has(i)) {
         collapsedIndices.delete(i);
+        collapsedKeys.delete(key);
         toggle.textContent = "▾";
+        toggle.setAttribute("aria-expanded", "true");
+        toggle.setAttribute("aria-label", `折叠 ${label} 子标题`);
       } else {
         collapsedIndices.add(i);
+        collapsedKeys.add(key);
         toggle.textContent = "▸";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.setAttribute("aria-label", `展开 ${label} 子标题`);
       }
       applyOutlineVisibility();
     });
@@ -176,6 +196,7 @@ export function scrollToHeading(index) {
   if (!node) {
     return;
   }
+  smoothScrollUntil = Date.now() + 500;
   node.scrollIntoView({ behavior: "smooth", block: "start" });
   activeHeading = index;
   paintActiveHeading();
@@ -191,6 +212,9 @@ function paintActiveHeading() {
 
 export function syncActiveHeading(force = false) {
   if (!headingCache.length || !document.body.classList.contains("sf-outline-open")) {
+    return;
+  }
+  if (!force && Date.now() < smoothScrollUntil) {
     return;
   }
   const el = activeScroller();

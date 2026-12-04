@@ -12,7 +12,7 @@ namespace Jietu;
 /// 本批次只做"最小可用"：创建一份备份 + 保留 3 份 + 清理孤儿 tmp。
 /// B 批的异步保存管线会复用同一套命名，不会另起规则。
 /// </summary>
-public static class VaultBackupRotation
+public static partial class VaultBackupRotation
 {
     /// <summary>滚动备份保留份数。</summary>
     public const int KeepCount = 3;
@@ -84,10 +84,10 @@ public static class VaultBackupRotation
             return [];
         }
 
-        var pattern = BuildRegex(vaultPath, @"\d{8}-\d{6}(-\d+)?\.bak$");
+        var prefix = Path.GetFileName(vaultPath) + ".";
         return Directory
             .EnumerateFiles(directory, Path.GetFileName(vaultPath) + ".*.bak")
-            .Where(file => pattern.IsMatch(Path.GetFileName(file)))
+            .Where(file => HasPrefixAndMatch(Path.GetFileName(file), prefix, BackupSuffixRegex()))
             .OrderByDescending(file => Path.GetFileName(file), StringComparer.Ordinal)
             .ToArray();
     }
@@ -101,10 +101,10 @@ public static class VaultBackupRotation
             return [];
         }
 
-        var pattern = BuildRegex(vaultPath, @"corrupt-\d{8}-\d{6}(-\d+)?$");
+        var prefix = Path.GetFileName(vaultPath) + ".";
         return Directory
             .EnumerateFiles(directory, Path.GetFileName(vaultPath) + CorruptInfix + "*")
-            .Where(file => pattern.IsMatch(Path.GetFileName(file)))
+            .Where(file => HasPrefixAndMatch(Path.GetFileName(file), prefix, CorruptSuffixRegex()))
             .OrderByDescending(file => Path.GetFileName(file), StringComparer.Ordinal)
             .ToArray();
     }
@@ -201,6 +201,13 @@ public static class VaultBackupRotation
         return candidate;
     }
 
-    private static Regex BuildRegex(string vaultPath, string tail)
-        => new("^" + Regex.Escape(Path.GetFileName(vaultPath)) + @"\." + tail, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static bool HasPrefixAndMatch(string fileName, string prefix, Regex suffixRegex)
+        => fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+           && suffixRegex.IsMatch(fileName.AsSpan(prefix.Length));
+
+    [GeneratedRegex(@"^\d{8}-\d{6}(-\d+)?\.bak$", RegexOptions.CultureInvariant)]
+    private static partial Regex BackupSuffixRegex();
+
+    [GeneratedRegex(@"^corrupt-\d{8}-\d{6}(-\d+)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex CorruptSuffixRegex();
 }

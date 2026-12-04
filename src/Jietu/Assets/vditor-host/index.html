@@ -30,7 +30,7 @@
         <span id="sfOutlineCount" class="sf-outline-count">0</span>
       </div>
       <div class="sf-outline-filter-wrap">
-        <input id="sfOutlineFilter" type="search" placeholder="筛选标题…" autocomplete="off" spellcheck="false" />
+        <input id="sfOutlineFilter" type="search" placeholder="筛选标题…" aria-label="筛选大纲标题" autocomplete="off" spellcheck="false" />
       </div>
       <div id="sfOutlineList" class="sf-outline-list sf-scroll"></div>
       <div class="sf-outline-foot">F9 收起 · 点击跳转</div>
@@ -60,20 +60,20 @@
 
 <div id="sfFind" role="search" aria-label="查找与替换">
   <div class="sf-find-row">
-    <input id="sfFindInput" type="text" placeholder="查找…" spellcheck="false" autocomplete="off" />
-    <span id="sfFindCount">—</span>
+    <input id="sfFindInput" type="text" placeholder="查找…" aria-label="查找文本" spellcheck="false" autocomplete="off" />
+    <span id="sfFindCount" aria-live="polite">—</span>
     <span class="sf-find-sep"></span>
-    <button id="sfOptCase" type="button" title="区分大小写" aria-pressed="false">Aa</button>
-    <button id="sfOptWord" type="button" title="全字匹配" aria-pressed="false">ab</button>
-    <button id="sfOptRegex" type="button" title="正则表达式" aria-pressed="false">.*</button>
+    <button id="sfOptCase" type="button" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button>
+    <button id="sfOptWord" type="button" title="全字匹配" aria-label="全字匹配" aria-pressed="false">ab</button>
+    <button id="sfOptRegex" type="button" title="正则表达式" aria-label="正则表达式" aria-pressed="false">.*</button>
     <span class="sf-find-sep"></span>
-    <button id="sfFindPrev" type="button" title="上一个（Shift+Enter）">↑</button>
-    <button id="sfFindNext" type="button" title="下一个（Enter）">↓</button>
+    <button id="sfFindPrev" type="button" title="上一个（Shift+Enter）" aria-label="上一个匹配">↑</button>
+    <button id="sfFindNext" type="button" title="下一个（Enter）" aria-label="下一个匹配">↓</button>
     <button id="sfFindSwap" type="button" class="sf-text-btn" title="展开替换行（Ctrl+H）">替换</button>
-    <button id="sfFindClose" type="button" title="关闭（Esc）">✕</button>
+    <button id="sfFindClose" type="button" title="关闭（Esc）" aria-label="关闭查找栏">✕</button>
   </div>
   <div id="sfReplaceRow" class="sf-find-row">
-    <input id="sfReplaceInput" type="text" placeholder="替换为…" spellcheck="false" autocomplete="off" />
+    <input id="sfReplaceInput" type="text" placeholder="替换为…" aria-label="替换文本" spellcheck="false" autocomplete="off" />
     <button id="sfReplaceOne" type="button" class="sf-text-btn" title="替换当前一处（Enter）">替换</button>
     <button id="sfReplaceAll" type="button" class="sf-text-btn" title="替换全部">全部</button>
   </div>
@@ -86,17 +86,17 @@
       <span id="sfLbCaption" class="sf-lb-caption"></span>
     </div>
     <div class="sf-lb-tools">
-      <button id="sfLbZoomOut" type="button" class="sf-lb-btn" title="缩小">−</button>
+      <button id="sfLbZoomOut" type="button" class="sf-lb-btn" title="缩小" aria-label="缩小图片">−</button>
       <span id="sfLbZoomLabel" class="sf-lb-zoom">100%</span>
-      <button id="sfLbZoomIn" type="button" class="sf-lb-btn" title="放大">+</button>
+      <button id="sfLbZoomIn" type="button" class="sf-lb-btn" title="放大" aria-label="放大图片">+</button>
       <button id="sfLbReset" type="button" class="sf-lb-btn" title="适应窗口 / 1:1">适应</button>
-      <button id="sfLbClose" type="button" class="sf-lb-btn" title="关闭（Esc）">✕</button>
+      <button id="sfLbClose" type="button" class="sf-lb-btn" title="关闭（Esc）" aria-label="关闭图片预览">✕</button>
     </div>
   </div>
   <div id="sfLbStage" class="sf-lb-stage">
-    <button id="sfLbPrev" type="button" class="sf-lb-nav" title="上一张（←）">‹</button>
-    <img id="sfLightboxImg" alt="" />
-    <button id="sfLbNext" type="button" class="sf-lb-nav" title="下一张（→）">›</button>
+    <button id="sfLbPrev" type="button" class="sf-lb-nav" title="上一张（←）" aria-label="上一张图片">‹</button>
+    <img id="sfLightboxImg" alt="" draggable="false" />
+    <button id="sfLbNext" type="button" class="sf-lb-nav" title="下一张（→）" aria-label="下一张图片">›</button>
   </div>
 </dialog>
 

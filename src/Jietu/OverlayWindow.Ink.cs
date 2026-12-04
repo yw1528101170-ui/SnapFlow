@@ -538,15 +538,61 @@ public sealed partial class OverlayWindow
                     AddShape(new Rectangle(), stroke);
                     break;
                 case AnnotateKind.Mosaic when stroke.Text == "full" && stroke.Points.Count >= 2:
-                    DrawMosaicRect(Ink, stroke.Points[0], stroke.Points[^1], stroke.WidthPx > 0 ? stroke.WidthPx : 16);
+                    if (_mosaicCache.TryGetValue(stroke, out var cachedFull))
+                    {
+                        Ink.Children.Add(cachedFull);
+                    }
+                    else
+                    {
+                        var fullImg = BuildMosaicRectImage(stroke.Points[0], stroke.Points[^1], stroke.WidthPx > 0 ? stroke.WidthPx : 16);
+                        if (fullImg != null)
+                        {
+                            _mosaicCache[stroke] = fullImg;
+                            Ink.Children.Add(fullImg);
+                        }
+                    }
                     break;
                 case AnnotateKind.Mosaic when stroke.Points.Count >= 1:
-                    DrawMosaicBrush(Ink, stroke.Points, stroke.WidthPx > 0 ? stroke.WidthPx : 18);
+                    if (_mosaicCache.TryGetValue(stroke, out var cachedBrush))
+                    {
+                        Ink.Children.Add(cachedBrush);
+                    }
+                    else
+                    {
+                        var brushImg = BuildMosaicBrushImage(stroke.Points, stroke.WidthPx > 0 ? stroke.WidthPx : 18);
+                        if (brushImg != null)
+                        {
+                            _mosaicCache[stroke] = brushImg;
+                            Ink.Children.Add(brushImg);
+                        }
+                    }
                     break;
             }
         }
 
+        if (_mosaicCache.Count > 0)
+        {
+            PruneMosaicCache();
+        }
+
         PaintHistory();
+    }
+
+    private void PruneMosaicCache()
+    {
+        foreach (var key in _mosaicCache.Keys.ToArray())
+        {
+            if (!_strokes.Contains(key) && !_redo.Contains(key))
+            {
+                _mosaicCache.Remove(key);
+            }
+        }
+    }
+
+    private void ClearInkSessionCaches()
+    {
+        _mosaicCache.Clear();
+        ResetLivePolyline();
     }
 
     private void AddShape(Shape shape, AnnotateStroke stroke)
@@ -576,96 +622,139 @@ public sealed partial class OverlayWindow
         }
     }
 
+    private readonly Dictionary<AnnotateStroke, Image> _mosaicCache = [];
+    private SolidColorBrush? _tempSolidBrush;
+    private uint _tempSolidBrushKey;
+    private SolidColorBrush? _tempHlBrush;
+    private uint _tempHlBrushKey;
+    private Polyline? _livePoly;
+    private AnnotateKind _livePolyTool;
+    private int _livePolyDraftCount;
+
+    private SolidColorBrush GetTempSolidBrush()
+    {
+        var key = (uint)((_red << 16) | (_green << 8) | _blue);
+        if (_tempSolidBrush == null || _tempSolidBrushKey != key)
+        {
+            _tempSolidBrush = new SolidColorBrush(Color.FromArgb(255, _red, _green, _blue));
+            _tempSolidBrushKey = key;
+        }
+
+        return _tempSolidBrush;
+    }
+
+    private SolidColorBrush GetTempHlBrush()
+    {
+        var key = (uint)((_red << 16) | (_green << 8) | _blue);
+        if (_tempHlBrush == null || _tempHlBrushKey != key)
+        {
+            _tempHlBrush = new SolidColorBrush(Color.FromArgb(120, _red, _green, _blue));
+            _tempHlBrushKey = key;
+        }
+
+        return _tempHlBrush;
+    }
+
+    private void ResetLivePolyline()
+    {
+        _livePoly = null;
+        _livePolyDraftCount = 0;
+    }
+
     private void DrawTemp(Point start, Point end)
     {
         FitCanvas(TempInk);
         FitCanvas(Ink);
         if (_tool == AnnotateKind.Mosaic)
         {
-            // 马赛克自己维护一张增量位图（见 MosaicLayer），不能跟着其它工具一起 Clear 重建
-            var live = new List<(int X, int Y)>(_draft);
-            var tip = ToPixel(end);
-            if (live.Count == 0 || live[^1] != tip)
-            {
-                live.Add(tip);
-            }
-
-            DrawLiveMosaic(live, BrushRadius());
+            ResetLivePolyline();
+            DrawLiveMosaicIncremental(ToPixel(end), BrushRadius());
             return;
         }
 
         ResetLiveMosaic();
+        var shift = ShiftDown();
+        if ((_tool == AnnotateKind.Pen || _tool == AnnotateKind.Highlighter) && !shift)
+        {
+            var isHl = _tool == AnnotateKind.Highlighter;
+            var polyBrush = isHl ? GetTempHlBrush() : GetTempSolidBrush();
+            var polyThick = isHl ? _strokeDip * 4 : _strokeDip;
+
+            if (_livePoly != null
+                && _livePolyTool == _tool
+                && TempInk.Children.Count == 1
+                && ReferenceEquals(TempInk.Children[0], _livePoly)
+                && _livePolyDraftCount <= _draft.Count)
+            {
+                _livePoly.Stroke = polyBrush;
+                _livePoly.StrokeThickness = polyThick;
+                if (_livePoly.Points.Count > _livePolyDraftCount)
+                {
+                    _livePoly.Points.RemoveAt(_livePoly.Points.Count - 1);
+                }
+
+                for (var i = _livePolyDraftCount; i < _draft.Count; i++)
+                {
+                    _livePoly.Points.Add(DipFromPixel(_draft[i].X, _draft[i].Y));
+                }
+
+                _livePolyDraftCount = _draft.Count;
+                _livePoly.Points.Add(end);
+                return;
+            }
+
+            TempInk.Children.Clear();
+            var poly = new Polyline
+            {
+                Stroke = polyBrush,
+                StrokeThickness = polyThick,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            };
+            foreach (var point in _draft)
+            {
+                poly.Points.Add(DipFromPixel(point.X, point.Y));
+            }
+
+            poly.Points.Add(end);
+            TempInk.Children.Add(poly);
+            _livePoly = poly;
+            _livePolyTool = _tool.Value;
+            _livePolyDraftCount = _draft.Count;
+            return;
+        }
+
+        ResetLivePolyline();
         TempInk.Children.Clear();
-        var brush = new SolidColorBrush(Color.FromArgb(255, _red, _green, _blue));
+        var brush = GetTempSolidBrush();
         switch (_tool)
         {
             case AnnotateKind.Pen:
-                if (ShiftDown())
+                TempInk.Children.Add(new Line
                 {
-                    TempInk.Children.Add(new Line
-                    {
-                        X1 = start.X,
-                        Y1 = start.Y,
-                        X2 = end.X,
-                        Y2 = end.Y,
-                        Stroke = brush,
-                        StrokeThickness = _strokeDip,
-                        StrokeStartLineCap = PenLineCap.Round,
-                        StrokeEndLineCap = PenLineCap.Round,
-                    });
-                    break;
-                }
-
-                var pen = new Polyline
-                {
+                    X1 = start.X,
+                    Y1 = start.Y,
+                    X2 = end.X,
+                    Y2 = end.Y,
                     Stroke = brush,
                     StrokeThickness = _strokeDip,
-                    StrokeLineJoin = PenLineJoin.Round,
                     StrokeStartLineCap = PenLineCap.Round,
                     StrokeEndLineCap = PenLineCap.Round,
-                };
-                foreach (var point in _draft)
-                {
-                    pen.Points.Add(DipFromPixel(point.X, point.Y));
-                }
-
-                pen.Points.Add(end);
-                TempInk.Children.Add(pen);
+                });
                 break;
             case AnnotateKind.Highlighter:
-                var hlBrush = new SolidColorBrush(Color.FromArgb(120, _red, _green, _blue));
-                var hlThick = _strokeDip * 4;
-                if (ShiftDown())
+                TempInk.Children.Add(new Line
                 {
-                    TempInk.Children.Add(new Line
-                    {
-                        X1 = start.X,
-                        Y1 = start.Y,
-                        X2 = end.X,
-                        Y2 = end.Y,
-                        Stroke = hlBrush,
-                        StrokeThickness = hlThick,
-                        StrokeStartLineCap = PenLineCap.Round,
-                        StrokeEndLineCap = PenLineCap.Round,
-                    });
-                    break;
-                }
-
-                var hlPoly = new Polyline
-                {
-                    Stroke = hlBrush,
-                    StrokeThickness = hlThick,
-                    StrokeLineJoin = PenLineJoin.Round,
+                    X1 = start.X,
+                    Y1 = start.Y,
+                    X2 = end.X,
+                    Y2 = end.Y,
+                    Stroke = GetTempHlBrush(),
+                    StrokeThickness = _strokeDip * 4,
                     StrokeStartLineCap = PenLineCap.Round,
                     StrokeEndLineCap = PenLineCap.Round,
-                };
-                foreach (var point in _draft)
-                {
-                    hlPoly.Points.Add(DipFromPixel(point.X, point.Y));
-                }
-
-                hlPoly.Points.Add(end);
-                TempInk.Children.Add(hlPoly);
+                });
                 break;
             case AnnotateKind.Spotlight:
                 if (_current is PixelRect liveRect)
@@ -831,23 +920,16 @@ public sealed partial class OverlayWindow
         RebuildInk();
     }
 
-    private void DrawMosaicRect(Canvas canvas, (int X, int Y) start, (int X, int Y) end, int block)
-    {
-        var image = MosaicImage(AnnotationRenderer.MosaicBlocks(_source, _frameWidth, _frameHeight, start, end, Math.Max(8, block)));
-        if (image != null)
-        {
-            canvas.Children.Add(image);
-        }
-    }
-
-    private void DrawMosaicBrush(Canvas canvas, IReadOnlyList<(int X, int Y)> points, int radius)
+    private Image? BuildMosaicBrushImage(IReadOnlyList<(int X, int Y)> points, int radius)
     {
         var tiles = AnnotationRenderer.MosaicBrush(_source, _frameWidth, _frameHeight, points, radius);
-        var image = MosaicImage(tiles);
-        if (image != null)
-        {
-            canvas.Children.Add(image);
-        }
+        return MosaicImage(tiles);
+    }
+
+    private Image? BuildMosaicRectImage((int X, int Y) start, (int X, int Y) end, int block)
+    {
+        var tiles = AnnotationRenderer.MosaicBlocks(_source, _frameWidth, _frameHeight, start, end, Math.Max(8, block));
+        return MosaicImage(tiles);
     }
 
     /// <summary>
@@ -910,6 +992,14 @@ public sealed partial class OverlayWindow
 
         /// <summary>已上色的瓦片（左上角像素坐标），用于增量补画。</summary>
         public HashSet<long> Drawn { get; } = [];
+
+        /// <summary>已采样统计均值的网格瓦片集合，供 MosaicBrushIncremental 去重。</summary>
+        public HashSet<long> Sampled { get; } = [];
+
+        /// <summary>累计产生的马赛克瓦片，供画布扩容时零重算重绘。</summary>
+        public List<AnnotationRenderer.MosaicBlock> AccumulatedTiles { get; } = [];
+
+        public (int X, int Y)? LastTip { get; set; }
     }
 
     private MosaicLayer? _liveMosaic;
@@ -931,40 +1021,54 @@ public sealed partial class OverlayWindow
         _liveMosaic = null;
     }
 
-    private void DrawLiveMosaic(IReadOnlyList<(int X, int Y)> points, int radius)
+    private void DrawLiveMosaicIncremental((int X, int Y) tip, int radius)
     {
-        var tiles = AnnotationRenderer.MosaicBrush(_source, _frameWidth, _frameHeight, points, radius, 12, out var truncated);
-        if (truncated && !_mosaicTruncated)
+        if (_liveMosaic is { } existing && TempInk.Children.Contains(existing.Image))
         {
-            // 上限不是静默截断：尾部瓦片已经丢掉了，必须让用户知道要松手分笔涂抹，
-            // 否则预览看起来遮住了、导出的尾部其实没遮（隐私风险）。
-            _mosaicTruncated = true;
-            SetHint("马赛克覆盖已达单笔上限，请松开后分笔涂抹");
-        }
-
-        if (tiles.Count == 0)
-        {
-            return;
-        }
-
-        if (_liveMosaic is not { } layer
-            || !TempInk.Children.Contains(layer.Image)
-            || !Covers(layer, tiles))
-        {
-            var bounds = MosaicRaster.Bounds(tiles);
-            if (bounds.Width <= 0 || bounds.Height <= 0)
+            if (existing.LastTip == tip)
             {
                 return;
             }
 
-            // 预留一圈余量，笔迹生长时不必每帧重开位图
-            var pad = Math.Max(24, radius * 2);
-            var left = Math.Max(0, bounds.X - pad);
-            var top = Math.Max(0, bounds.Y - pad);
-            var right = Math.Min(_frameWidth, bounds.X + bounds.Width + pad);
-            var bottom = Math.Min(_frameHeight, bounds.Y + bounds.Height + pad);
-            var next = CreateMosaicLayer(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
-            MosaicRaster.Paint(next.Pixels, next.Width, next.Height, next.OriginX, next.OriginY, tiles, next.Drawn);
+            var deltaTiles = AnnotationRenderer.MosaicBrushIncremental(
+                _source, _frameWidth, _frameHeight, existing.LastTip, tip, radius, 12, existing.Sampled, out var deltaTruncated);
+            existing.LastTip = tip;
+            if (deltaTruncated && !_mosaicTruncated)
+            {
+                _mosaicTruncated = true;
+                SetHint("马赛克覆盖已达单笔上限，请松开后分笔涂抹");
+            }
+
+            if (deltaTiles.Count == 0)
+            {
+                return;
+            }
+
+            existing.AccumulatedTiles.AddRange(deltaTiles);
+            if (Covers(existing, deltaTiles))
+            {
+                if (MosaicRaster.Paint(existing.Pixels, existing.Width, existing.Height, existing.OriginX, existing.OriginY, deltaTiles, existing.Drawn) > 0)
+                {
+                    FlushMosaic(existing);
+                }
+
+                return;
+            }
+
+            var expanded = MosaicRaster.Bounds(existing.AccumulatedTiles);
+            if (expanded.Width <= 0 || expanded.Height <= 0)
+            {
+                return;
+            }
+
+            var next = CreatePaddedMosaicLayer(expanded, radius);
+            foreach (var key in existing.Sampled)
+            {
+                next.Sampled.Add(key);
+            }
+            next.AccumulatedTiles.AddRange(existing.AccumulatedTiles);
+            next.LastTip = tip;
+            MosaicRaster.Paint(next.Pixels, next.Width, next.Height, next.OriginX, next.OriginY, next.AccumulatedTiles, next.Drawn);
             FlushMosaic(next);
             ResetLiveMosaic();
             TempInk.Children.Add(next.Image);
@@ -972,10 +1076,68 @@ public sealed partial class OverlayWindow
             return;
         }
 
-        if (MosaicRaster.Paint(layer.Pixels, layer.Width, layer.Height, layer.OriginX, layer.OriginY, tiles, layer.Drawn) > 0)
+        var seedPoints = _draft.Count > 0 ? _draft : [(tip.X, tip.Y)];
+        var seedSeen = new HashSet<long>();
+        var seedTiles = AnnotationRenderer.MosaicBrush(_source, _frameWidth, _frameHeight, seedPoints, radius, 12, out var seedTruncated);
+        if (seedPoints.Count > 0 && seedPoints[^1] != tip)
         {
-            FlushMosaic(layer);
+            foreach (var t in seedTiles)
+            {
+                seedSeen.Add(((long)t.X << 32) | (uint)t.Y);
+            }
+
+            var extra = AnnotationRenderer.MosaicBrushIncremental(
+                _source, _frameWidth, _frameHeight, seedPoints[^1], tip, radius, 12, seedSeen, out var extraTruncated);
+            seedTiles.AddRange(extra);
+            seedTruncated = seedTruncated || extraTruncated;
         }
+        else
+        {
+            foreach (var t in seedTiles)
+            {
+                seedSeen.Add(((long)t.X << 32) | (uint)t.Y);
+            }
+        }
+
+        if (seedTruncated && !_mosaicTruncated)
+        {
+            _mosaicTruncated = true;
+            SetHint("马赛克覆盖已达单笔上限，请松开后分笔涂抹");
+        }
+
+        if (seedTiles.Count == 0)
+        {
+            return;
+        }
+
+        var bounds = MosaicRaster.Bounds(seedTiles);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        var layer = CreatePaddedMosaicLayer(bounds, radius);
+        foreach (var key in seedSeen)
+        {
+            layer.Sampled.Add(key);
+        }
+        layer.AccumulatedTiles.AddRange(seedTiles);
+        layer.LastTip = tip;
+        MosaicRaster.Paint(layer.Pixels, layer.Width, layer.Height, layer.OriginX, layer.OriginY, seedTiles, layer.Drawn);
+        FlushMosaic(layer);
+        ResetLiveMosaic();
+        TempInk.Children.Add(layer.Image);
+        _liveMosaic = layer;
+    }
+
+    private MosaicLayer CreatePaddedMosaicLayer((int X, int Y, int Width, int Height) bounds, int radius)
+    {
+        var pad = Math.Max(24, radius * 2);
+        var left = Math.Max(0, bounds.X - pad);
+        var top = Math.Max(0, bounds.Y - pad);
+        var right = Math.Min(_frameWidth, bounds.X + bounds.Width + pad);
+        var bottom = Math.Min(_frameHeight, bounds.Y + bounds.Height + pad);
+        return CreateMosaicLayer(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
     }
 
     private MosaicLayer CreateMosaicLayer(int x, int y, int width, int height)

@@ -70,4 +70,36 @@ public sealed class RenderingRegressionTests
         Assert.Equal(h + 2, finalHeight);
         Assert.Equal(w * finalHeight * 4, joined.Length);
     }
+
+    [Fact]
+    public void AnnotationRenderer_MosaicBrushIncremental_MatchesFullBrush()
+    {
+        const int w = 96;
+        const int h = 96;
+        var src = new byte[w * h * 4];
+        for (var i = 0; i < src.Length; i += 4)
+        {
+            src[i] = (byte)(i % 251);
+            src[i + 1] = (byte)((i * 3) % 251);
+            src[i + 2] = (byte)((i * 7) % 251);
+            src[i + 3] = 255;
+        }
+
+        (int X, int Y)[] points = [(20, 20), (40, 35), (65, 60)];
+        var full = AnnotationRenderer.MosaicBrush(src, w, h, points, radius: 14, block: 12, out var fullTrunc);
+        Assert.False(fullTrunc);
+
+        var seen = new HashSet<long>();
+        var inc = new List<AnnotationRenderer.MosaicBlock>();
+        (int X, int Y)? prev = null;
+        foreach (var pt in points)
+        {
+            inc.AddRange(AnnotationRenderer.MosaicBrushIncremental(src, w, h, prev, pt, radius: 14, block: 12, seen, out var stepTrunc));
+            Assert.False(stepTrunc);
+            prev = pt;
+        }
+
+        Assert.Equal(full.Count, inc.Count);
+        Assert.Equal(full.ToHashSet(), inc.ToHashSet());
+    }
 }

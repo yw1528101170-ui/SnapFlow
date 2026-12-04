@@ -120,6 +120,9 @@ internal static class ScreenUtil
         return new RectInt32(x, y, width, height);
     }
 
+    /// <summary>获取指定窗口当前所在显示器的 DPI 缩放倍率（最小 1.0）。</summary>
+    public static double WindowScale(IntPtr hwnd) => Math.Max(1.0, MonitorScale(IntPtr.Zero, hwnd));
+
     /// <summary>把窗口物理像素尺寸按当前窗口 DPI 折算回 DIP，用于跨缩放屏幕持久化。</summary>
     public static (int Width, int Height) ToDipSize(IntPtr hwnd, int widthPx, int heightPx)
     {

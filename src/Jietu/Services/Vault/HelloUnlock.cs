@@ -74,20 +74,23 @@ internal static class HelloUnlock
         {
             var createResult = await KeyCredentialManager.RequestCreateAsync(
                 CredentialName, KeyCredentialCreationOption.FailIfExists);
-            if (createResult.Status != KeyCredentialStatus.Success || createResult.Credential == null)
+            if (createResult.Status == KeyCredentialStatus.Success && createResult.Credential != null)
+            {
+                return await SealAsync(createResult.Credential, vaultKey);
+            }
+
+            if (createResult.Status == KeyCredentialStatus.CredentialAlreadyExists)
             {
                 // 已存在同名凭据（上次启用留下的）直接复用。
                 var openResult = await KeyCredentialManager.OpenAsync(CredentialName);
-                if (openResult.Status != KeyCredentialStatus.Success || openResult.Credential == null)
+                if (openResult.Status == KeyCredentialStatus.Success && openResult.Credential != null)
                 {
-                    Log.Info("Hello 凭据创建失败：" + createResult.Status);
-                    return null;
+                    return await SealAsync(openResult.Credential, vaultKey);
                 }
-
-                return await SealAsync(openResult.Credential, vaultKey);
             }
 
-            return await SealAsync(createResult.Credential, vaultKey);
+            Log.Info("Hello 凭据创建失败：" + createResult.Status);
+            return null;
         }
         catch (Exception ex)
         {

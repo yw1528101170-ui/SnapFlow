@@ -71,6 +71,7 @@ public sealed partial class HistoryWindow : Window
         _host = host;
         InitializeComponent();
         WindowChrome.Apply(this, TitleBar, Root);
+        Root.ActualThemeChanged += (_, _) => UpdateFilterChips();
         GlassOverlays.Glassify(PausedBar);
         ItemList.ItemsSource = _rows;
         ItemList.Loaded += (object _, RoutedEventArgs _) =>
@@ -749,14 +750,32 @@ public sealed partial class HistoryWindow : Window
         }
     }
 
-    private void ShowPreview(ClipRow? row)
+    private int _previewRequestSeq;
+
+    private async void ShowPreview(ClipRow? row)
     {
+        var seq = ++_previewRequestSeq;
         if (row == null)
         {
             HidePreview();
             return;
         }
-        string? content = (row.IsImage ? (row.RecognizedText ?? _host.ReadText(row.Id)) : _host.ReadText(row.Id));
+
+        string? content;
+        if (row.IsImage && row.RecognizedText != null)
+        {
+            content = row.RecognizedText;
+        }
+        else
+        {
+            var id = row.Id;
+            content = await Task.Run(() => _host.ReadText(id));
+            if (seq != _previewRequestSeq || !_open)
+            {
+                return;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(content) && !row.IsImage)
         {
             content = row.Preview;
@@ -778,7 +797,7 @@ public sealed partial class HistoryWindow : Window
             PreviewCaption.Text = (string.IsNullOrEmpty(row.TimeText) ? "全文预览" : ("全文预览 · " + row.TimeText));
         }
         PreviewText.Text = content;
-        var lineCount = content.Split('\n').Length;
+        var lineCount = CountLines(content);
         PreviewStats.Text = $"{lineCount} 行 · {content.Length:N0} 字符";
         ResetCopyButton();
         ShowPreviewHost();
@@ -822,11 +841,28 @@ public sealed partial class HistoryWindow : Window
         HidePreview();
     }
 
+    private static int CountLines(string text)
+    {
+        var count = 1;
+        foreach (var ch in text)
+        {
+            if (ch == '\n')
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private int _copyPreviewToken;
+
     private async void OnCopyPreviewClick(object sender, RoutedEventArgs e)
     {
         string content = PreviewText.Text;
         if (!string.IsNullOrEmpty(content))
         {
+            var token = ++_copyPreviewToken;
             try
             {
                 _host.CopyText(content);
@@ -836,18 +872,26 @@ public sealed partial class HistoryWindow : Window
                 Log.Error(ex);
                 CopyPreviewText.Text = "复制失败";
                 await Task.Delay(1500);
-                ResetCopyButton();
+                if (token == _copyPreviewToken)
+                {
+                    ResetCopyButton();
+                }
+
                 return;
             }
             CopyPreviewIcon.Glyph = "\ue73e";
             CopyPreviewText.Text = "已复制";
             await Task.Delay(1500);
-            ResetCopyButton();
+            if (token == _copyPreviewToken)
+            {
+                ResetCopyButton();
+            }
         }
     }
 
     private void ResetCopyButton()
     {
+        _copyPreviewToken++;
         CopyPreviewIcon.Glyph = "\ue8c8";
         CopyPreviewText.Text = "复制";
     }

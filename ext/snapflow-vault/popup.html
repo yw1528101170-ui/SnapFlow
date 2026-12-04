@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
     <meta charset="utf-8">
     <style>
-        :root { color-scheme: light dark; }
+        :root { color-scheme: light dark; --muted: light-dark(#59636e, #9ca3af); }
         body { width: 336px; margin: 0; font: 12.5px/1.5 system-ui, sans-serif; padding: 10px; }
         header { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-weight: 600; }
         #dot { width: 8px; height: 8px; border-radius: 50%; background: #98a2b3; }
@@ -16,15 +16,15 @@
         .entry:hover { background: rgba(127,127,127,.15); }
         .entry-actions { display: flex; align-items: center; gap: 4px; flex: none; }
         .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .sub { color: #888; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sub { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .totp-row { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px;
                     font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #2d6efa; }
-        .totp-ttl { color: #888; font-size: 10.5px; }
+        .totp-ttl { color: var(--muted); font-size: 10.5px; }
         .totp-copy { border: 0; border-radius: 5px; padding: 1px 6px; cursor: pointer; font-size: 10.5px;
                      background: rgba(45,110,250,.14); color: #2d6efa; }
         .fill-btn { flex: none; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer;
                     background: #2d6efa; color: #fff; font-size: 11.5px; }
-        .hint { color: #888; padding: 6px 2px; }
+        .hint { color: var(--muted); padding: 6px 2px; }
         .hint code { font-size: 11px; }
         .gen { display: flex; gap: 6px; margin-top: 8px; }
         .gen input { flex: 1; font-family: monospace; font-size: 11px; padding: 3px 6px; min-width: 0; }
@@ -39,22 +39,22 @@
         .save-actions button { border: 0; border-radius: 6px; padding: 4px 9px; cursor: pointer; font-size: 11.5px;
                                background: rgba(127,127,127,.2); }
         .save-actions .primary { background: #2d6efa; color: #fff; }
-        .empty { padding: 14px 2px; color: #888; text-align: center; }
+        .empty { padding: 14px 2px; color: var(--muted); text-align: center; }
     </style>
 </head>
 <body>
     <header>
         <span id="dot"></span>
         <span>SnapFlow 密码库</span>
-        <span id="status" style="font-weight:400;color:#888"></span>
+        <span id="status" style="font-weight:400;color:var(--muted)"></span>
         <span class="hdr-spacer"></span>
         <button id="toggleSave" class="hdr-btn" title="保存当前页面账号到密码库">+ 保存</button>
     </header>
     <div id="list" class="empty">读取中…</div>
     <div id="savePanel" class="save-panel" hidden>
-        <input id="saveTitle" placeholder="标题（如 github.com）">
-        <input id="saveUser" placeholder="用户名 / 邮箱">
-        <input id="savePass" type="password" placeholder="密码">
+        <input id="saveTitle" aria-label="条目标题" placeholder="标题（如 github.com）">
+        <input id="saveUser" aria-label="用户名或邮箱" placeholder="用户名 / 邮箱">
+        <input id="savePass" type="password" aria-label="登录密码" placeholder="密码">
         <div class="save-actions">
             <button id="readFormBtn" type="button">读取页面</button>
             <button id="useGenBtn" type="button">填入生成密码</button>
@@ -62,15 +62,15 @@
         </div>
     </div>
     <div class="gen">
-        <select id="genKind">
+        <select id="genKind" aria-label="生成密码类型">
             <option value="random">随机密码 16 位</option>
             <option value="phrase">密码短语 6 词</option>
         </select>
-        <input id="genOut" readonly placeholder="生成…">
-        <button id="genBtn">生成</button>
-        <button id="genCopy">复制</button>
+        <input id="genOut" readonly aria-label="生成的密码结果" placeholder="生成…">
+        <button id="genBtn" type="button">生成</button>
+        <button id="genCopy" type="button">复制</button>
     </div>
-    <div id="hint" class="hint" hidden></div>
+    <div id="hint" class="hint" role="status" aria-live="polite" hidden></div>
     <script src="popup.js"></script>
 </body>
 </html>
