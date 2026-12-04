@@ -191,6 +191,20 @@ internal sealed class EditorBridge
         Post("loadDocument", payload);
     }
 
+    /// <summary>隐藏前把宿主页重置回空白阅读态，但不自动进入编辑或触发懒加载 index.min.js。</summary>
+    public void ResetToIdle()
+    {
+        if (!_ready)
+        {
+            _pendingDocument = null;
+            return;
+        }
+
+        _pendingDocument = null;
+        _sentDocumentSinceReady = true;
+        Post("loadDocument", "{\"text\":\"\",\"readOnly\":false,\"preserveScroll\":false,\"autoEdit\":false}");
+    }
+
     public void SetReaderPrefs(int fontSize, string measure)
     {
         if (!_ready)

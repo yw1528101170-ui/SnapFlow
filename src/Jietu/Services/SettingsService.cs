@@ -65,42 +65,47 @@ public static class SettingsService
         }
     }
 
+    private static readonly Lock SaveGate = new();
+
     public static bool Save(string path, AppSettings settings)
     {
-        LastSaveError = null;
-        try
+        lock (SaveGate)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var json = JsonSerializer.Serialize(settings, Options);
-            var temporary = path + ".tmp";
-            // WriteThrough + FlushToDisk：写完只进 OS 缓存时，断电可能让重命名元数据
-            // 先于文件数据落盘，settings.json 变成 0 字节/半截。设置写入低频，fsync 的开销可以接受。
-            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            using (var writer = new StreamWriter(stream))
-            {
-                writer.Write(json);
-                writer.Flush();
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(temporary, path, overwrite: true);
-            LastLoadError = null;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex);
-            LastSaveError = "保存设置失败（重启后会回退到上次设置）：" + ex.Message;
+            LastSaveError = null;
             try
             {
-                File.Delete(path + ".tmp");
-            }
-            catch
-            {
-                // 临时文件删不掉不影响主流程。
-            }
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                var json = JsonSerializer.Serialize(settings, Options);
+                var temporary = path + ".tmp";
+                // WriteThrough + FlushToDisk：写完只进 OS 缓存时，断电可能让重命名元数据
+                // 先于文件数据落盘，settings.json 变成 0 字节/半截。设置写入低频，fsync 的开销可以接受。
+                using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                using (var writer = new StreamWriter(stream))
+                {
+                    writer.Write(json);
+                    writer.Flush();
+                    stream.Flush(flushToDisk: true);
+                }
 
-            return false;
+                File.Move(temporary, path, overwrite: true);
+                LastLoadError = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex);
+                LastSaveError = "保存设置失败（重启后会回退到上次设置）：" + ex.Message;
+                try
+                {
+                    File.Delete(path + ".tmp");
+                }
+                catch
+                {
+                    // 临时文件删不掉不影响主流程。
+                }
+
+                return false;
+            }
         }
     }
 

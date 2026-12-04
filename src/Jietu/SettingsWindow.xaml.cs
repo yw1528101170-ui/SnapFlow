@@ -197,6 +197,13 @@ public sealed partial class SettingsWindow : Window
     {
         if (_recordingButton != null)
         {
+            if (e.Key == VirtualKey.Escape)
+            {
+                e.Handled = true;
+                EndRecording();
+                RenderHotkeyKeycaps();
+                ShowError(null);
+            }
             return;
         }
 

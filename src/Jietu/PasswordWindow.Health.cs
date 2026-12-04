@@ -30,11 +30,20 @@ public sealed partial class PasswordWindow
         }
 
         var report = await Task.Run(() => VaultHealthService.Compute(snapshot));
+        if (!_vault.IsUnlocked || !_open)
+        {
+            return;
+        }
+
         await ShowHealthDialog(report);
     }
 
     private async Task ShowHealthDialog(VaultHealthReport report)
     {
+        if (_activeDialog != null || Content.XamlRoot == null)
+        {
+            return;
+        }
         var body = new StackPanel { Spacing = 12, Width = 460 };
 
         body.Children.Add(new TextBlock
@@ -106,8 +115,18 @@ public sealed partial class PasswordWindow
             XamlRoot = Content.XamlRoot,
         };
         dialog.Glassify();
-
-        await dialog.ShowAsync();
+        _activeDialog = dialog;
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeDialog, dialog))
+            {
+                _activeDialog = null;
+            }
+        }
     }
 
     private static void AddHealthRow(StackPanel host, string title, int count, string hint)
@@ -216,7 +235,24 @@ public sealed partial class PasswordWindow
 
         Rebuild();
 
-        var result = await dialog.ShowAsync();
+        if (_activeDialog != null || Content.XamlRoot == null)
+        {
+            return;
+        }
+
+        _activeDialog = dialog;
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeDialog, dialog))
+            {
+                _activeDialog = null;
+            }
+        }
         if (result != ContentDialogResult.Primary)
         {
             return;

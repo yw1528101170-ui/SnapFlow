@@ -141,10 +141,24 @@ public sealed partial class MarkdownWindow : Window
         ScheduleIdleSuspend();
     }
 
-    /// <summary>退出清理专用：放行真正的关闭，避免 Shutdown 被 Closing 的取消卡住。</summary>
+    /// <summary>退出清理专用：先落盘草稿并保存窗口尺寸，再放行关闭避免 Shutdown 被取消卡住。</summary>
     public void AllowClose()
     {
         SaveWindowBoundsNow();
+        _autoSave?.Stop();
+        _draftTimer?.Stop();
+        if (_session.IsDirty && _session.Path is { } path)
+        {
+            try
+            {
+                MarkdownFileStore.SaveDraftAsync(path, _session.Text, _session.Encoding).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                Log.Info("退出前保存 Markdown 草稿失败：" + ex.Message);
+            }
+        }
+
         _allowClose = true;
     }
 

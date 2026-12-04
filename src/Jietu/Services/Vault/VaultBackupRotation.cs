@@ -75,7 +75,7 @@ public static partial class VaultBackupRotation
         return removed;
     }
 
-    /// <summary>按文件名降序（= 时间降序）列出滚动备份。</summary>
+    /// <summary>按时间戳与同秒序号降序（= 严格时间降序）列出滚动备份。</summary>
     public static IReadOnlyList<string> List(string vaultPath)
     {
         var directory = Path.GetDirectoryName(vaultPath);
@@ -85,11 +85,35 @@ public static partial class VaultBackupRotation
         }
 
         var prefix = Path.GetFileName(vaultPath) + ".";
+        var regex = BackupSuffixRegex();
         return Directory
             .EnumerateFiles(directory, Path.GetFileName(vaultPath) + ".*.bak")
-            .Where(file => HasPrefixAndMatch(Path.GetFileName(file), prefix, BackupSuffixRegex()))
-            .OrderByDescending(file => Path.GetFileName(file), StringComparer.Ordinal)
+            .Select(file => (File: file, SortKey: ParseBackupOrder(Path.GetFileName(file), prefix, regex)))
+            .Where(item => item.SortKey.Valid)
+            .OrderByDescending(item => item.SortKey.Stamp, StringComparer.Ordinal)
+            .ThenByDescending(item => item.SortKey.Sequence)
+            .Select(item => item.File)
             .ToArray();
+    }
+
+    private static (bool Valid, string Stamp, int Sequence) ParseBackupOrder(string fileName, string prefix, Regex suffixRegex)
+    {
+        if (!fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return default;
+        }
+
+        var match = suffixRegex.Match(fileName[prefix.Length..]);
+        if (!match.Success)
+        {
+            return default;
+        }
+
+        var stamp = match.Groups[1].Value;
+        var seq = match.Groups[2].Success && int.TryParse(match.Groups[2].ValueSpan, out var parsed)
+            ? parsed
+            : 1;
+        return (true, stamp, seq);
     }
 
     /// <summary>列出损坏备份（按文件名降序）。</summary>
@@ -205,7 +229,7 @@ public static partial class VaultBackupRotation
         => fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
            && suffixRegex.IsMatch(fileName.AsSpan(prefix.Length));
 
-    [GeneratedRegex(@"^\d{8}-\d{6}(-\d+)?\.bak$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(\d{8}-\d{6})(?:-(\d+))?\.bak$", RegexOptions.CultureInvariant)]
     private static partial Regex BackupSuffixRegex();
 
     [GeneratedRegex(@"^corrupt-\d{8}-\d{6}(-\d+)?$", RegexOptions.CultureInvariant)]

@@ -85,6 +85,7 @@ public static class VaultHealthService
         var now = DateTimeOffset.UtcNow;
         var issues = new List<VaultHealthIssue>();
         var toFix = new HashSet<string>(StringComparer.Ordinal);
+        var ignored = BuildIgnoreSet(data.HealthIgnores);
 
         // 密码 → 条目（重复检测用）。空密码不参与弱/重复判定。
         var byPassword = new Dictionary<string, List<VaultEntry>>(StringComparer.Ordinal);
@@ -106,25 +107,31 @@ public static class VaultHealthService
 
                 peers.Add(entry);
 
-                var (bits, _) = PasswordGenerator.EstimatePasswordEntropy(entry.Password);
-                if (bits < opt.WeakEntropyBits || entry.Password.Length < opt.WeakMinLength)
+                if (!IsIgnored(ignored, entry.Id, "weak"))
                 {
-                    weak++;
-                    toFix.Add(entry.Id);
-                    issues.Add(new VaultHealthIssue(entry.Id, entry.Title, VaultHealthDimension.Weak, EntropyBits: bits));
+                    var (bits, _) = PasswordGenerator.EstimatePasswordEntropy(entry.Password);
+                    if (bits < opt.WeakEntropyBits || entry.Password.Length < opt.WeakMinLength)
+                    {
+                        weak++;
+                        toFix.Add(entry.Id);
+                        issues.Add(new VaultHealthIssue(entry.Id, entry.Title, VaultHealthDimension.Weak, EntropyBits: bits));
+                    }
                 }
 
-                var matched = FindFragment(entry, opt.FragmentMinChars);
-                if (matched != null)
+                if (!IsIgnored(ignored, entry.Id, "fragment"))
                 {
-                    fragment++;
-                    toFix.Add(entry.Id);
-                    issues.Add(new VaultHealthIssue(
-                        entry.Id, entry.Title, VaultHealthDimension.Fragment, Fragment: matched));
+                    var matched = FindFragment(entry, opt.FragmentMinChars);
+                    if (matched != null)
+                    {
+                        fragment++;
+                        toFix.Add(entry.Id);
+                        issues.Add(new VaultHealthIssue(
+                            entry.Id, entry.Title, VaultHealthDimension.Fragment, Fragment: matched));
+                    }
                 }
             }
 
-            if (opt.StaleDays > 0 && (now - entry.UpdatedUtc).TotalDays > opt.StaleDays)
+            if (opt.StaleDays > 0 && (now - entry.UpdatedUtc).TotalDays > opt.StaleDays && !IsIgnored(ignored, entry.Id, "stale"))
             {
                 stale++;
                 toFix.Add(entry.Id);
@@ -132,7 +139,7 @@ public static class VaultHealthService
             }
         }
 
-        // 重复使用：按组报，组内每条都列出来（用户才知道去改哪几个）。
+        // 重复使用：按组报，组内排除条目自身 id（保留同标题的不同条目）。
         var reusedGroups = 0;
         foreach (var (_, peers) in byPassword)
         {
@@ -141,16 +148,38 @@ public static class VaultHealthService
                 continue;
             }
 
-            reusedGroups++;
-            var titles = peers.Select(peer => peer.Title).ToArray();
-            foreach (var entry in peers)
+            var groupKey = ignored != null ? ComputeGroupKey(peers) : null;
+            var groupHasVisible = false;
+            for (var i = 0; i < peers.Count; i++)
             {
+                var entry = peers[i];
+                if (IsIgnored(ignored, entry.Id, "reused", groupKey))
+                {
+                    continue;
+                }
+
+                groupHasVisible = true;
+                var peerTitles = new string[peers.Count - 1];
+                var writeIdx = 0;
+                for (var j = 0; j < peers.Count; j++)
+                {
+                    if (j != i)
+                    {
+                        peerTitles[writeIdx++] = peers[j].Title;
+                    }
+                }
+
                 toFix.Add(entry.Id);
                 issues.Add(new VaultHealthIssue(
                     entry.Id,
                     entry.Title,
                     VaultHealthDimension.Reused,
-                    PeerTitles: titles.Where(title => title != entry.Title).ToArray()));
+                    PeerTitles: peerTitles));
+            }
+
+            if (groupHasVisible)
+            {
+                reusedGroups++;
             }
         }
 
@@ -161,7 +190,7 @@ public static class VaultHealthService
         {
             ct.ThrowIfCancellationRequested();
 
-            if (!string.IsNullOrEmpty(entry.TotpSecret))
+            if (!string.IsNullOrEmpty(entry.TotpSecret) || IsIgnored(ignored, entry.Id, "missingTotp"))
             {
                 continue;
             }
@@ -195,6 +224,50 @@ public static class VaultHealthService
             missingTwoFactor,
             missingByUser,
             issues);
+    }
+
+    private static HashSet<(string EntryId, string Dimension, string GroupKey)>? BuildIgnoreSet(List<VaultHealthIgnore>? ignores)
+    {
+        if (ignores == null || ignores.Count == 0)
+        {
+            return null;
+        }
+
+        var set = new HashSet<(string, string, string)>();
+        foreach (var item in ignores)
+        {
+            if (!string.IsNullOrEmpty(item.EntryId) && !string.IsNullOrEmpty(item.Dimension))
+            {
+                set.Add((item.EntryId, item.Dimension.ToLowerInvariant(), item.GroupKey ?? ""));
+            }
+        }
+        return set.Count > 0 ? set : null;
+    }
+
+    private static bool IsIgnored(HashSet<(string EntryId, string Dimension, string GroupKey)>? ignored,
+        string entryId, string dimension, string? groupKey = null)
+    {
+        if (ignored == null)
+        {
+            return false;
+        }
+
+        var dim = dimension.ToLowerInvariant();
+        if (ignored.Contains((entryId, dim, "")))
+        {
+            return true;
+        }
+
+        return groupKey != null && ignored.Contains((entryId, dim, groupKey));
+    }
+
+    private static string ComputeGroupKey(List<VaultEntry> peers)
+    {
+        var ids = peers.Select(p => p.Id).OrderBy(id => id, StringComparer.Ordinal);
+        var joined = string.Join("\n", ids);
+        Span<byte> hash = stackalloc byte[32];
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(joined), hash);
+        return Convert.ToHexString(hash);
     }
 
     /// <summary>

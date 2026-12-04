@@ -23,8 +23,11 @@ internal static class OcrCaptureHelper
 
         if (string.IsNullOrWhiteSpace(text))
         {
-            await BitmapCaptureHandler.ExecuteBitmapAsync(context);
-            context.Toast.Show(emptyToast);
+            var fallback = await BitmapCaptureHandler.ExecuteBitmapAsync(context);
+            if (fallback.ClipboardOk)
+            {
+                context.Toast.Show(emptyToast);
+            }
             return null;
         }
 
@@ -35,8 +38,8 @@ internal static class OcrCaptureHelper
     {
         try
         {
-            var added = context.Store.TryAdd(ClipKind.Text, text, null, Hashing.OfText(text), ClipSource.Clipboard);
             context.Clipboard.SetText(text);
+            var added = context.Store.TryAdd(ClipKind.Text, text, null, Hashing.OfText(text), ClipSource.Clipboard);
             if (added != null)
             {
                 context.NotifyHistoryInserted(added);

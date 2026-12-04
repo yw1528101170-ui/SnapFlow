@@ -111,6 +111,8 @@ public sealed class HardwareMonitorService : IDisposable
         _servicePdh = query;
     }
 
+    private readonly object _timerGate = new();
+
     /// <summary>
     /// 开关采样。悬浮窗关闭时完全停止轮询，避免常驻 CPU 与 PDH 采集开销。
     /// </summary>
@@ -119,12 +121,6 @@ public sealed class HardwareMonitorService : IDisposable
         get => _enabled;
         set
         {
-            if (_disposed || _enabled == value)
-            {
-                return;
-            }
-
-            _enabled = value;
             if (value)
             {
                 lock (_sampleGate)
@@ -140,13 +136,17 @@ public sealed class HardwareMonitorService : IDisposable
                     SnapshotNet();
                     _servicePdh?.Collect();
                 }
-
-                // 自排程模式：只触发一次，由 OnTick 末尾续约（见 OnTick 注释）。
-                _timer.Change(100, Timeout.Infinite);
             }
-            else
+
+            lock (_timerGate)
             {
-                _timer.Change(Timeout.Infinite, Timeout.Infinite);
+                if (_disposed || _enabled == value)
+                {
+                    return;
+                }
+
+                _enabled = value;
+                _timer.Change(value ? 100 : Timeout.Infinite, Timeout.Infinite);
             }
         }
     }
@@ -175,9 +175,12 @@ public sealed class HardwareMonitorService : IDisposable
         finally
         {
             Volatile.Write(ref _ticking, 0);
-            if (!_disposed && _enabled)
+            lock (_timerGate)
             {
-                _timer.Change(_intervalMs, Timeout.Infinite);
+                if (!_disposed && _enabled)
+                {
+                    _timer.Change(_intervalMs, Timeout.Infinite);
+                }
             }
         }
     }
@@ -384,8 +387,8 @@ public sealed class HardwareMonitorService : IDisposable
     private (long downSpeed, long upSpeed) SampleNetSpeed()
     {
         if (_netRecvCounter != IntPtr.Zero && _netSentCounter != IntPtr.Zero &&
-            _netRecvBuffer.Read(_netRecvCounter, _netRecvItems) &&
-            _netSentBuffer.Read(_netSentCounter, _netSentItems))
+            _netRecvBuffer.Read(_netRecvCounter, _netRecvItems, allowZero: true) &&
+            _netSentBuffer.Read(_netSentCounter, _netSentItems, allowZero: true))
         {
             _netRates.Clear();
             foreach (var (name, recv) in _netRecvItems)
@@ -395,17 +398,22 @@ public sealed class HardwareMonitorService : IDisposable
                     continue;
                 }
 
-                var sent = 0.0;
-                foreach (var (sentName, sentValue) in _netSentItems)
+                var sent = LookupNetValue(_netSentItems, name);
+                _netRates.Add((name, recv + sent));
+            }
+
+            // 补齐仅出现在发送集合里的网卡（纯上行或下载集合漏记的实例）
+            foreach (var (sentName, sentValue) in _netSentItems)
+            {
+                if (IsTunnelOrLoopbackNetInstance(sentName))
                 {
-                    if (string.Equals(sentName, name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        sent = sentValue;
-                        break;
-                    }
+                    continue;
                 }
 
-                _netRates.Add((name, recv + sent));
+                if (!ContainsNetAdapter(_netRecvItems, sentName))
+                {
+                    _netRates.Add((sentName, sentValue));
+                }
             }
 
             var chosen = HardwareMonitorLogic.SelectNetAdapter(_netRates, _netActiveAdapter);
@@ -415,31 +423,36 @@ public sealed class HardwareMonitorService : IDisposable
             }
 
             _netActiveAdapter = chosen;
-            foreach (var (name, recv) in _netRecvItems)
-            {
-                if (!string.Equals(name, chosen, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                long down = (long)Math.Max(0, recv);
-                long up = 0;
-                foreach (var (sentName, sentValue) in _netSentItems)
-                {
-                    if (string.Equals(sentName, chosen, StringComparison.OrdinalIgnoreCase))
-                    {
-                        up = (long)Math.Max(0, sentValue);
-                        break;
-                    }
-                }
-
-                return (down, up);
-            }
-
-            return (0, 0);
+            long down = (long)Math.Max(0, LookupNetValue(_netRecvItems, chosen));
+            long up = (long)Math.Max(0, LookupNetValue(_netSentItems, chosen));
+            return (down, up);
         }
 
         return SampleNetSpeedFallback();
+    }
+
+    private static double LookupNetValue(List<(string Instance, double Value)> items, string adapterName)
+    {
+        foreach (var (name, value) in items)
+        {
+            if (string.Equals(name, adapterName, StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+        }
+        return 0.0;
+    }
+
+    private static bool ContainsNetAdapter(List<(string Instance, double Value)> items, string adapterName)
+    {
+        foreach (var (name, _) in items)
+        {
+            if (string.Equals(name, adapterName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>排除回环与隧道伪网卡：流量要么是主机内部通信，要么已在物理网卡上计过一次。</summary>
@@ -540,13 +553,20 @@ public sealed class HardwareMonitorService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        using var done = new ManualResetEventSlim(false, spinCount: 0);
+        bool timerSignaled;
+        lock (_timerGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _enabled = false;
+            timerSignaled = _timer.Dispose(done.WaitHandle);
+        }
+
         // 先停轮询并等在飞回调真正退出，再释放 PDH/NVML 等原生资源：
         // 否则回调可能正拿着这些指针做 P/Invoke（NVML 委托在 NativeLibrary.Free
         // 之后是悬垂函数指针），退出时直接 AV。等待上限放宽到 2 个采样周期加余量。
-        using var done = new ManualResetEventSlim(false, spinCount: 0);
-        if (_timer.Dispose(done.WaitHandle) && !done.Wait(2500))
+        if (timerSignaled && !done.Wait(2500))
         {
             Log.Info("HardwareMonitor 退出等待在飞采样回调超时");
         }

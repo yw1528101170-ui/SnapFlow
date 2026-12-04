@@ -18,16 +18,16 @@ public static class Log
     {
         try
         {
-            if (!_dirEnsured)
-            {
-                Directory.CreateDirectory(AppPaths.Root);
-                _dirEnsured = true;
-            }
-
             var path = Path.Combine(AppPaths.Root, "log.txt");
             var line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff} {level} {message}{Environment.NewLine}";
             lock (Gate)
             {
+                if (!_dirEnsured)
+                {
+                    Directory.CreateDirectory(AppPaths.Root);
+                    _dirEnsured = true;
+                }
+
                 File.AppendAllText(path, line);
                 if (_estimatedBytes < 0)
                 {

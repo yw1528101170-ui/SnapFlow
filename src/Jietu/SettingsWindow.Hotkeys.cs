@@ -72,6 +72,16 @@ public sealed partial class SettingsWindow
     /// <summary>四颗可录制的热键按钮（截图 / 历史 / 密码库 / Markdown）：录制期间互斥禁用，结束整组恢复。</summary>
     private Button[] HotkeyButtons => [RegionHotkeyBtn, HistoryHotkeyBtn, VaultHotkeyBtn, MarkdownHotkeyBtn];
 
+    private void OnHotkeyLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, _recordingButton))
+        {
+            EndRecording();
+            RenderHotkeyKeycaps();
+            ShowError(null);
+        }
+    }
+
     private void OnHotkeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (_recordingButton == null)

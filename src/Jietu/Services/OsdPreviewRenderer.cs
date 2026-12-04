@@ -31,19 +31,30 @@ internal static class OsdPreviewRenderer
         }
 
         var frame = OsdRenderer.Layout(scale, PreviewExpand, m) with { Reveal = 1f };
-        using var canvas = new LayeredCanvas();
-        if (!canvas.Ensure(frame.BufferWidth, frame.BufferHeight) || canvas.Graphics == IntPtr.Zero)
+        var acquired = OverlayGdi.AcquireGdiplus();
+        try
         {
-            return null;
+            using var canvas = new LayeredCanvas();
+            if (!canvas.Ensure(frame.BufferWidth, frame.BufferHeight) || canvas.Graphics == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var g = canvas.Graphics;
+            OverlayGdi.Clear(g);
+            // cacheChrome: false —— 不复用/不覆盖实时窗口的静态层缓存
+            OsdRenderer.Draw(g, frame, m, cacheChrome: false);
+
+            var png = OverlayGdi.EncodePng(canvas.Image);
+            return png == null ? null : new OsdPreviewBitmap(png, frame.BufferWidth, frame.BufferHeight);
         }
-
-        var g = canvas.Graphics;
-        OverlayGdi.Clear(g);
-        // cacheChrome: false —— 不复用/不覆盖实时窗口的静态层缓存
-        OsdRenderer.Draw(g, frame, m, cacheChrome: false);
-
-        var png = OverlayGdi.EncodePng(canvas.Image);
-        return png == null ? null : new OsdPreviewBitmap(png, frame.BufferWidth, frame.BufferHeight);
+        finally
+        {
+            if (acquired)
+            {
+                OverlayGdi.ReleaseGdiplus();
+            }
+        }
     }
 
     /// <summary>没有实时采样时用的示例值，保证预览在没有开启 OSD 时也有内容。</summary>

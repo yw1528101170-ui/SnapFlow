@@ -102,6 +102,7 @@ internal sealed class DxgiPdhGpuAdapter : IDisposable
 
     private void ProbeDxgiAdapter()
     {
+        _adapters.Clear();
         var guid = IID_IDXGIFactory1;
         if (CreateDXGIFactory1(ref guid, out var factory) != 0 || factory == IntPtr.Zero) return;
 
@@ -159,14 +160,16 @@ internal sealed class DxgiPdhGpuAdapter : IDisposable
 
     private void InitPdh()
     {
+        PdhQuery? query = null;
         try
         {
-            var query = PdhQuery.TryOpen();
+            query = PdhQuery.TryOpen();
             if (query == null)
             {
                 return;
             }
 
+            _pdhQuery?.Dispose();
             _pdhQuery = query;
             _engineCounter = query.AddCounter(@"\GPU Engine(*)\Utilization Percentage");
             _dedCounter = query.AddCounter(@"\GPU Adapter Memory(*)\Dedicated Usage");
@@ -175,6 +178,8 @@ internal sealed class DxgiPdhGpuAdapter : IDisposable
         }
         catch
         {
+            query?.Dispose();
+            _pdhQuery = null;
         }
     }
 

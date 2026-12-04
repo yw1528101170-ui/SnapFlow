@@ -21,6 +21,8 @@ internal sealed class ScreenGlass : IDisposable
     private byte[] _dst = [];
     private int[] _signature = [];
     private readonly int[] _nextSignature = new int[1024];
+    private long _lastAttemptAt;
+    private int _failedStreak;
 
     public IntPtr Image => _canvas.Image;
 
@@ -30,6 +32,35 @@ internal sealed class ScreenGlass : IDisposable
         Failed,
         Unchanged,
         Updated,
+    }
+
+    public void ResetThrottle()
+    {
+        _lastAttemptAt = 0;
+        _failedStreak = 0;
+    }
+
+    /// <summary>按固定间隔节流合成背景玻璃：失败时指数退避（最多 6 级），成功立即重置退避。</summary>
+    public IntPtr ComposeThrottled(long intervalMs, int screenX, int screenY, int cardW, int cardH, float lensPx,
+        float blurPx, float tint, float radiusPx, float pxScale, bool topRounded = false, float edgeGlow = 1f)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastAttemptAt >= intervalMs)
+        {
+            var result = Compose(screenX, screenY, cardW, cardH, lensPx, blurPx, tint, radiusPx, pxScale, topRounded, edgeGlow);
+            if (result != Result.Failed)
+            {
+                _lastAttemptAt = now;
+                _failedStreak = 0;
+            }
+            else
+            {
+                _failedStreak = Math.Min(_failedStreak + 1, 6);
+                _lastAttemptAt = now - intervalMs + (intervalMs << _failedStreak);
+            }
+        }
+
+        return _canvas.Image;
     }
 
     /// <summary>抓一次背景并合成玻璃。</summary>

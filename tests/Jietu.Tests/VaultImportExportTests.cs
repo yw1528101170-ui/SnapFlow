@@ -154,4 +154,38 @@ public sealed class VaultImportExportTests
         Assert.NotNull(error);
         Assert.Contains("两步验证密钥", error);
     }
+
+    [Fact]
+    public void MergeInto_ReassignsCollidingIdsAgainstEntriesAndRecycleBin()
+    {
+        var sharedId = "dup-id-1234";
+        var binnedId = "bin-id-5678";
+        var data = new VaultData
+        {
+            Entries = [new VaultEntry { Id = sharedId, Title = "Current Title", Username = "alice" }],
+            RecycleBin = [new VaultEntry { Id = binnedId, Title = "Old Deleted", Username = "bob" }],
+        };
+        var incoming = new[]
+        {
+            new VaultEntry { Id = sharedId, Title = "Edited Title", Username = "alice" },
+            new VaultEntry { Id = binnedId, Title = "Old Deleted", Username = "bob" },
+        };
+
+        var added = VaultImportExport.MergeInto(data, incoming);
+
+        Assert.Equal(2, added);
+        Assert.Equal(3, data.Entries.Count);
+        Assert.Equal(3, data.Entries.Select(e => e.Id).Distinct(StringComparer.Ordinal).Count());
+        Assert.DoesNotContain(data.Entries, e => e.Title == "Old Deleted" && e.Id == binnedId);
+    }
+
+    [Fact]
+    public void OpenEncryptedBackup_EmptyPassword_ReturnsAuthenticationFailedWithoutThrowing()
+    {
+        var blob = VaultImportExport.BuildEncryptedBackup(new VaultData(), "non-empty");
+        var result = VaultImportExport.OpenEncryptedBackup(blob, "");
+
+        Assert.False(result.Ok);
+        Assert.Equal(VaultOpenStatus.AuthenticationFailed, result.Status);
+    }
 }

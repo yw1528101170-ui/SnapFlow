@@ -12,15 +12,15 @@ public sealed class WrapPanel : Panel
 {
     protected override Size MeasureOverride(Size availableSize)
     {
-        double rowWidth = 0, rowHeight = 0, totalHeight = 0, widest = 0;
+        double rowWidth = 0, rowHeight = 0, totalHeight = 0, maxRowWidth = 0;
         foreach (var child in Children)
         {
             child.Measure(availableSize);
             var w = child.DesiredSize.Width;
             var h = child.DesiredSize.Height;
-            widest = Math.Max(widest, w);
             if (rowWidth > 0 && rowWidth + w > availableSize.Width)
             {
+                maxRowWidth = Math.Max(maxRowWidth, rowWidth);
                 totalHeight += rowHeight;
                 rowWidth = 0;
                 rowHeight = 0;
@@ -30,8 +30,9 @@ public sealed class WrapPanel : Panel
             rowHeight = Math.Max(rowHeight, h);
         }
 
+        maxRowWidth = Math.Max(maxRowWidth, rowWidth);
         totalHeight += rowHeight;
-        var width = double.IsInfinity(availableSize.Width) ? widest : Math.Min(widest, availableSize.Width);
+        var width = double.IsInfinity(availableSize.Width) ? maxRowWidth : Math.Min(maxRowWidth, availableSize.Width);
         return new Size(width, totalHeight);
     }
 

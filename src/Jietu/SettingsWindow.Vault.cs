@@ -277,9 +277,16 @@ public sealed partial class SettingsWindow
             + "装好后从浏览器工具栏的 SnapFlow 图标取用密码：当前站点一键填充、生成强密码；首次连接时桌面端会弹确认。");
     }
 
+    private ContentDialog? _activeDialog;
+
     /// <summary>设置页内的提示对话框（与 PasswordWindow 的 ShowAppConfirmAsync 同观感）。</summary>
     private async Task ShowSettingsInfoAsync(string title, string message)
     {
+        if (_activeDialog != null || Content.XamlRoot == null)
+        {
+            return;
+        }
+
         var dialog = new ContentDialog
         {
             Title = title,
@@ -296,7 +303,18 @@ public sealed partial class SettingsWindow
             XamlRoot = Content.XamlRoot,
         };
         dialog.Glassify();
-        await dialog.ShowAsync();
+        _activeDialog = dialog;
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeDialog, dialog))
+            {
+                _activeDialog = null;
+            }
+        }
     }
 
     /// <summary>手动配置面板的展开/收起（原来由 Expander 承担，现在自己管）。</summary>

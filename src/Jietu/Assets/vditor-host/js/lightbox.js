@@ -64,8 +64,10 @@ export function closeLightbox() {
 }
 
 function cleanupState() {
+  dragging = false;
   const img = imgEl();
   if (img) {
+    img.classList.remove("is-dragging", "is-zoomed");
     img.removeAttribute("src");
     img.style.transform = "";
   }
@@ -117,6 +119,7 @@ function applyTransform() {
   const img = imgEl();
   const zoomLabel = document.getElementById("sfLbZoomLabel");
   if (img) {
+    img.classList.toggle("is-zoomed", zoom > 1);
     img.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
   }
   if (zoomLabel) {

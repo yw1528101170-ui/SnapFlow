@@ -64,7 +64,7 @@ internal sealed class TrayController
         }
 
         var now = Environment.TickCount64;
-        if (now - _lastTrayClick < 250)
+        if (now - _lastTrayClick < 250 || now - TrayMenuWindow.LastOutsideDismissTicks < 250)
         {
             return;
         }

@@ -11,7 +11,7 @@ internal sealed class BitmapCaptureHandler : ICaptureActionHandler
         await ExecuteBitmapAsync(context);
     }
 
-    public static async Task ExecuteBitmapAsync(PostCaptureContext context)
+    public static async Task<BitmapShotResult> ExecuteBitmapAsync(PostCaptureContext context)
     {
         var shot = context.Shot;
         var saveShots = context.Settings.SaveScreenshots;
@@ -65,7 +65,7 @@ internal sealed class BitmapCaptureHandler : ICaptureActionHandler
                 context.Toast.Show("截图已生成，但保存历史失败" + pinned);
             }
 
-            return;
+            return new BitmapShotResult(false, false);
         }
 
         if (pasted)
@@ -73,13 +73,16 @@ internal sealed class BitmapCaptureHandler : ICaptureActionHandler
             context.Toast.Show(result.Saved
                 ? "已粘贴，图片已保存" + pinned
                 : saveShots && result.SaveFailed ? "已粘贴，图片保存失败" + pinned : "已粘贴" + pinned);
-            return;
+            return new BitmapShotResult(true, true);
         }
 
         context.Toast.Show(result.Saved
             ? "已复制，图片已保存" + pinned
             : saveShots && result.SaveFailed ? "已复制，图片保存失败" + pinned : "已复制，可直接粘贴" + pinned);
+        return new BitmapShotResult(true, false);
     }
+
+    public readonly record struct BitmapShotResult(bool ClipboardOk, bool Pasted);
 
     private readonly record struct ShotCommit(ClipRecord? Added, bool Saved, bool SaveFailed, string? ImagePath, bool ClipboardFailed);
 

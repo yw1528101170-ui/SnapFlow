@@ -76,13 +76,11 @@ public sealed class OsdWindow : IDisposable
     /// <summary>首次出现时的「自动展开」剩余时长：让用户看见一次详细版，之后缩回紧凑态。</summary>
     private float _hintSeconds;
 
-    // 最近一帧卡片的屏幕矩形（悬停命中用；分层窗口是穿透的，收不到鼠标消息，只能轮询光标）
-    private int _cardX;
-    private int _cardY;
-    private int _cardW;
-    private int _cardH;
-    private bool _cardValid;
+    private readonly object _boundsGate = new();
+    private CardBounds _cardBounds;
     private bool _cursorNearCard;
+
+    private readonly record struct CardBounds(int X, int Y, int W, int H, bool Valid);
 
     // 液态玻璃：卡面来自「OSD 背后那块桌面」的实时取景。玻璃是重磨砂，不需要高刷，
     // 按 GlassRefreshMs 间隔重抓即可，中间几帧直接拉伸上一张。
@@ -91,8 +89,6 @@ public sealed class OsdWindow : IDisposable
     private const long GlassRefreshMs = 140;
 
     private ScreenGlass? _glass;
-    private long _glassAt;
-    private int _glassFailedStreak;
     private bool _glassAllowed;
     private long _dumpedAt;
 
@@ -554,13 +550,16 @@ public sealed class OsdWindow : IDisposable
 
             // 记录卡片的屏幕矩形，供悬停命中（穿透窗口收不到鼠标消息，只能自己算）
             var (cardOffsetX, cardWidth) = OsdRenderer.CardHorizontal(layout);
-            _cardX = targetX + (int)MathF.Round(cardOffsetX);
-            _cardY = targetY;
-            _cardW = (int)MathF.Round(cardWidth);
-            _cardH = (int)MathF.Round(layout.CardHeight);
-            _cardValid = true;
+            int cardX = targetX + (int)MathF.Round(cardOffsetX);
+            int cardY = targetY;
+            int cardW = (int)MathF.Round(cardWidth);
+            int cardH = (int)MathF.Round(layout.CardHeight);
+            lock (_boundsGate)
+            {
+                _cardBounds = new CardBounds(cardX, cardY, cardW, cardH, true);
+            }
 
-            var glassImage = UpdateGlass(scale, snapshot.Reveal);
+            var glassImage = UpdateGlass(scale, snapshot.Reveal, cardX, cardY, cardW, cardH);
 
             OsdRenderer.Draw(_canvas.Graphics, frame, snapshot.Display, glassImage);
 
@@ -610,36 +609,18 @@ public sealed class OsdWindow : IDisposable
     /// 展开动画中间那几帧高度变化直接用上一张拉伸（渲染器按卡片矩形缩放画）。
     /// 背景有没有变由 ScreenGlass 的签名比对决定——没变就是一次廉价的 BitBlt + 比对。
     /// </summary>
-    private IntPtr UpdateGlass(float scale, float reveal)
+    private IntPtr UpdateGlass(float scale, float reveal, int cardX, int cardY, int cardW, int cardH)
     {
-        if (!_glassAllowed || reveal <= 0.01f || _cardW < 8)
+        if (!_glassAllowed || reveal <= 0.01f || cardW < 8)
         {
             return IntPtr.Zero;
         }
 
         _glass ??= new ScreenGlass();
-
-        long now = Environment.TickCount64;
-        if (now - _glassAt >= GlassRefreshMs)
-        {
-            var result = _glass.Compose(_cardX, _cardY, _cardW, _cardH,
-                GlassSurface.LensWidth(scale), GlassSurface.BlurRadius(scale, _cardH), 0.42f,
-                OsdRenderer.BottomRadius(_cardH), scale);
-            if (result != ScreenGlass.Result.Failed)
-            {
-                _glassAt = now;
-                _glassFailedStreak = 0;
-            }
-            else
-            {
-                // 失败（锁屏 / UAC / 纯黑壁纸全黑判定）也要推进时间基点并指数退避：
-                // 不推进的话动画期间每个渲染帧都会重试一次 BitBlt + 全区域拷贝 + 全黑扫描。
-                _glassFailedStreak = Math.Min(_glassFailedStreak + 1, 6);
-                _glassAt = now - GlassRefreshMs + (GlassRefreshMs << _glassFailedStreak);
-            }
-        }
-
-        return _glass.Image;
+        return _glass.ComposeThrottled(
+            GlassRefreshMs, cardX, cardY, cardW, cardH,
+            GlassSurface.LensWidth(scale), GlassSurface.BlurRadius(scale, cardH), 0.42f,
+            OsdRenderer.BottomRadius(cardH), scale);
     }
 
     private void HideInternal()
@@ -650,7 +631,10 @@ public sealed class OsdWindow : IDisposable
         }
 
         IsVisible = false;
-        _cardValid = false;
+        lock (_boundsGate)
+        {
+            _cardBounds = default;
+        }
         _hideCompletion?.TrySetResult();
         _hideCompletion = null;
     }
@@ -662,19 +646,25 @@ public sealed class OsdWindow : IDisposable
     /// </summary>
     private void UpdateHoverAndExpand(float dt)
     {
-        if (_enabled && _cardValid)
+        CardBounds bounds;
+        lock (_boundsGate)
+        {
+            bounds = _cardBounds;
+        }
+
+        if (_enabled && bounds.Valid)
         {
             bool inside = false;
             bool near = false;
             if (NativeMethods.GetCursorPos(out var pt))
             {
-                inside = pt.X >= _cardX - HoverInflatePx
-                    && pt.X <= _cardX + _cardW + HoverInflatePx
-                    && pt.Y >= _cardY - HoverInflatePx
-                    && pt.Y <= _cardY + _cardH + HoverInflatePx;
-                near = inside || (pt.X >= _cardX - HoverWakeBandPx
-                    && pt.X <= _cardX + _cardW + HoverWakeBandPx
-                    && pt.Y <= _cardY + _cardH + HoverWakeBandPx);
+                inside = pt.X >= bounds.X - HoverInflatePx
+                    && pt.X <= bounds.X + bounds.W + HoverInflatePx
+                    && pt.Y >= bounds.Y - HoverInflatePx
+                    && pt.Y <= bounds.Y + bounds.H + HoverInflatePx;
+                near = inside || (pt.X >= bounds.X - HoverWakeBandPx
+                    && pt.X <= bounds.X + bounds.W + HoverWakeBandPx
+                    && pt.Y <= bounds.Y + bounds.H + HoverWakeBandPx);
             }
 
             _cursorNearCard = near;

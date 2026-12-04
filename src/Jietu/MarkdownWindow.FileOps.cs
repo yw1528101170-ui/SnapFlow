@@ -550,7 +550,7 @@ public sealed partial class MarkdownWindow
             _restoreLastDone = false;
             SyncDocumentFolder(null);
             SyncModeToggleVisibility();
-            _bridge?.SetMarkdown(string.Empty);
+            _bridge?.ResetToIdle();
             UpdateChrome();
             UpdateStatus("就绪");
             Dismiss();

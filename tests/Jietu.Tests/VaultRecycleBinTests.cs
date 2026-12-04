@@ -300,4 +300,31 @@ public sealed class VaultRecycleBinTests
         Assert.False(VaultCriticalDomains.IsCriticalHost("example.org"));
         Assert.False(VaultCriticalDomains.IsCriticalHost(""));
     }
+
+    [Fact]
+    public void Health_ReusedSameTitlePeers_And_HealthIgnores_AreHandled()
+    {
+        var data = new VaultData
+        {
+            Entries =
+            [
+                new VaultEntry { Id = "e1", Title = "GitHub", Username = "a", Password = "SharedStrong!Password#99" },
+                new VaultEntry { Id = "e2", Title = "GitHub", Username = "b", Password = "SharedStrong!Password#99" },
+                new VaultEntry { Id = "e3", Title = "WeakIgnored", Password = "123" },
+            ],
+            HealthIgnores =
+            [
+                new VaultHealthIgnore { EntryId = "e3", Dimension = "weak" },
+                new VaultHealthIgnore { EntryId = "e3", Dimension = "fragment" },
+            ],
+        };
+
+        var report = VaultHealthService.Compute(data);
+
+        Assert.Equal(0, report.WeakCount);
+        Assert.Equal(1, report.ReusedGroupCount);
+        var reused = report.Issues.Where(i => i.Dimension == VaultHealthDimension.Reused).ToList();
+        Assert.Equal(2, reused.Count);
+        Assert.All(reused, issue => Assert.Equal(["GitHub"], issue.PeerTitles));
+    }
 }

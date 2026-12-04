@@ -80,6 +80,15 @@ public sealed class TotpTests
 
         Assert.Null(Totp.SecretFromOtpAuthUri("https://example.com/?secret=JBSW"));
         Assert.Null(Totp.SecretFromOtpAuthUri("otpauth://totp/x?secret=!!!"));
+        Assert.Null(Totp.SecretFromOtpAuthUri("otpauth://totp/secret=JBSWY3DPEHPK3PXP"));
+        Assert.Equal("JBSWY3DPEHPK3PXP", Totp.SecretFromOtpAuthUri("otpauth://totp/GitHub?secret=JBSWY3DPEHPK3PXP#frag"));
+    }
+
+    [Fact]
+    public void Compute_And_RemainingSeconds_RejectNonPositivePeriod()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Totp.Compute("JBSWY3DPEHPK3PXP", DateTimeOffset.UnixEpoch, period: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Totp.RemainingSeconds(DateTimeOffset.UnixEpoch, period: 0));
     }
 
     [Fact]

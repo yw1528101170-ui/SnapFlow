@@ -17,6 +17,7 @@ public sealed partial class VaultSession
     public async Task<bool> EnableHelloAsync()
     {
         VaultKey clonedKey;
+        long keyGen;
         await _keyGate.WaitAsync().ConfigureAwait(true);
         try
         {
@@ -25,6 +26,7 @@ public sealed partial class VaultSession
                 throw new InvalidOperationException("库未解锁。");
             }
 
+            keyGen = Interlocked.Read(ref _keyGeneration);
             clonedKey = _key.Clone();
         }
         finally
@@ -45,8 +47,22 @@ public sealed partial class VaultSession
 
         try
         {
-            StoreHelloBlob(wrapped);
-            return true;
+            // OS Hello 弹窗阻塞期间用户可能改密或锁库：落盘前二次核验密钥代际仍一致。
+            await _keyGate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                if (_key == null || _state != VaultState.Unlocked || Interlocked.Read(ref _keyGeneration) != keyGen)
+                {
+                    return false;
+                }
+
+                StoreHelloBlob(wrapped);
+                return true;
+            }
+            finally
+            {
+                _keyGate.Release();
+            }
         }
         finally
         {

@@ -261,4 +261,38 @@ public sealed class VaultFormatV2Tests
         Assert.Equal(VaultFormat.CurrentFormatVersion, VaultKdfPolicy.NewVaultHeader().Version);
         Assert.Equal(VaultKdfPolicy.MemoryKiB, VaultKdfPolicy.NewVaultHeader().MemoryKiB);
     }
+
+    [Fact]
+    public void BackupRotation_SameSecondCollisions_PrunesOldestFirst()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "jietu-bak-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var vault = Path.Combine(dir, "vault.spv");
+            File.WriteAllText(vault, "main");
+            File.WriteAllText(Path.Combine(dir, "vault.spv.20261204-120000.bak"), "1");
+            File.WriteAllText(Path.Combine(dir, "vault.spv.20261204-120000-2.bak"), "2");
+            File.WriteAllText(Path.Combine(dir, "vault.spv.20261204-120000-3.bak"), "3");
+            File.WriteAllText(Path.Combine(dir, "vault.spv.20261204-120000-10.bak"), "10");
+
+            var ordered = VaultBackupRotation.List(vault).Select(f => Path.GetFileName(f)!).ToArray();
+            Assert.Equal(
+            [
+                "vault.spv.20261204-120000-10.bak",
+                "vault.spv.20261204-120000-3.bak",
+                "vault.spv.20261204-120000-2.bak",
+                "vault.spv.20261204-120000.bak",
+            ], ordered);
+
+            var removed = VaultBackupRotation.Prune(vault);
+            Assert.Equal(1, removed);
+            Assert.False(File.Exists(Path.Combine(dir, "vault.spv.20261204-120000.bak")));
+            Assert.True(File.Exists(Path.Combine(dir, "vault.spv.20261204-120000-10.bak")));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
 }

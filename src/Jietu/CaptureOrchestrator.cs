@@ -30,6 +30,7 @@ internal sealed class CaptureOrchestrator
 
     private CancellationTokenSource? _captureCts;
     private int _captureGeneration;
+    private bool _osdHiddenByCapture;
     private bool _counting;
 
     public CaptureOrchestrator(
@@ -135,20 +136,18 @@ internal sealed class CaptureOrchestrator
 
         Log.Info("开始截图");
         var settings = _settings();
-        var osdHide = settings.OsdHideOnCapture && _osd.IsVisible;
-        if (osdHide)
+        if (!_osdHiddenByCapture && settings.OsdHideOnCapture && _osd.IsVisible)
         {
             // 先让胶囊缩回屏幕边缘（看得见的「主动让开」），再抓屏
+            _osdHiddenByCapture = true;
             await _osd.RetractAsync();
             if (generation != _captureGeneration)
             {
-                // 退场途中这次截图已被取消：立刻把胶囊放回视野，别让它一直消失
-                _osd.OnCaptureEnded();
                 return;
             }
         }
 
-        var settle = _anySurfaceVisible() || osdHide;
+        var settle = _anySurfaceVisible() || _osdHiddenByCapture;
         _peekOverlay()?.CancelPick();
         _dismissSurfaces();
         // Toast 的隐藏是 300~500ms 的退场动画；必须等它真正隐藏，否则会被合成进截图。
@@ -161,11 +160,6 @@ internal sealed class CaptureOrchestrator
         }
         if (generation != _captureGeneration)
         {
-            if (osdHide)
-            {
-                _osd.OnCaptureEnded();
-            }
-
             return;
         }
 
@@ -264,8 +258,9 @@ internal sealed class CaptureOrchestrator
         finally
         {
             frame?.Bitmap.Dispose();
-            if (osdHide)
+            if (generation == _captureGeneration && _osdHiddenByCapture)
             {
+                _osdHiddenByCapture = false;
                 _osd.OnCaptureEnded();
             }
         }

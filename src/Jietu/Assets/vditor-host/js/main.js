@@ -284,7 +284,7 @@ async function exitEdit({ rerender = true } = {}) {
   post("uiState", "edit:off");
 }
 
-async function loadDocument(text, { readOnly = false, preserveScroll = false } = {}) {
+async function loadDocument(text, { readOnly = false, preserveScroll = false, autoEdit = true } = {}) {
   const seq = ++state.docSeq;
   const prevRatio = preserveScroll ? getScrollRatio(getReaderScroller()) : 0;
 
@@ -307,7 +307,7 @@ async function loadDocument(text, { readOnly = false, preserveScroll = false } =
     setEditorValue(state.markdownText);
   }
 
-  if (!readOnly && state.markdownText.trim().length === 0) {
+  if (!readOnly && autoEdit && state.markdownText.trim().length === 0) {
     await enterEdit();
     if (seq !== state.docSeq) {
       return;
@@ -374,6 +374,7 @@ function initHostListeners() {
     void loadDocument(parsed.text || "", {
       readOnly: Boolean(parsed.readOnly),
       preserveScroll: Boolean(parsed.preserveScroll),
+      autoEdit: parsed.autoEdit !== false,
     });
   });
 

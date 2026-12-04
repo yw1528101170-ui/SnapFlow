@@ -623,6 +623,9 @@ dialog#sfLightbox::backdrop {
   box-shadow: 0 28px 80px rgba(0, 0, 0, .55);
   transform-origin: center center;
   will-change: transform;
+}
+
+#sfLightboxImg.is-zoomed {
   cursor: grab;
 }
 

@@ -142,7 +142,7 @@ internal sealed class TrayMenuWindow : IDisposable
 
     #endregion
 
-    private readonly IntPtr _hwnd;
+    private IntPtr _hwnd;
     private readonly LayeredCanvas _canvas = new();
     private readonly string _className = "SnapFlow.TrayMenuWindow";
     private static TrayMenuWindow? _active;
@@ -353,6 +353,8 @@ internal sealed class TrayMenuWindow : IDisposable
             Bottom = MenuNative.GetSystemMetrics(SmCyScreen),
         };
     }
+
+    internal static long LastOutsideDismissTicks { get; private set; }
 
     private void Close(TrayCommand command)
     {
@@ -613,7 +615,9 @@ internal sealed class TrayMenuWindow : IDisposable
                 return IntPtr.Zero;
 
             case WmAppOutside:
-                // 低层鼠标钩子发现点在菜单外面：和 TrackPopupMenu 一样直接收起
+                // 低层鼠标钩子发现点在菜单外面：和 TrackPopupMenu 一样直接收起，
+                // 同时记下时间戳抑制紧随其后的托盘图标抬起消息把菜单立刻重开。
+                LastOutsideDismissTicks = Environment.TickCount64;
                 Close(TrayCommand.None);
                 return IntPtr.Zero;
 
@@ -733,11 +737,14 @@ internal sealed class TrayMenuWindow : IDisposable
 
     public void Dispose()
     {
+        _closed = true;
         Unhook(ref _mouseHook);
         Unhook(ref _keyboardHook);
         if (_hwnd != IntPtr.Zero)
         {
+            NativeMethods.PostMessage(_hwnd, (uint)WmNull, IntPtr.Zero, IntPtr.Zero);
             NativeMethods.DestroyWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
         }
 
         _canvas.Dispose();

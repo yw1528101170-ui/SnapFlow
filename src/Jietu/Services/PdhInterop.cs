@@ -69,7 +69,7 @@ internal static class PdhInterop
     /// 或没有有效实例时返回 false。PDH 偶发给出的负哨兵值实例直接跳过。
     /// </summary>
     public static bool TryReadArray(IntPtr counter, ref IntPtr buffer, ref uint bufferSize,
-        List<(string Instance, double Value)> results)
+        List<(string Instance, double Value)> results, bool allowZero = false)
     {
         results.Clear();
         if (counter == IntPtr.Zero)
@@ -78,7 +78,12 @@ internal static class PdhInterop
         }
 
         uint need = 0, count = 0;
-        if (PdhGetFormattedCounterArrayW(counter, FmtDouble, ref need, ref count, IntPtr.Zero) != PdhMoreData || count == 0)
+        var status = PdhGetFormattedCounterArrayW(counter, FmtDouble, ref need, ref count, IntPtr.Zero);
+        if (status == 0 && count == 0)
+        {
+            return allowZero;
+        }
+        if (status != PdhMoreData || count == 0)
         {
             return false;
         }
@@ -88,6 +93,8 @@ internal static class PdhInterop
             if (buffer != IntPtr.Zero)
             {
                 Marshal.FreeHGlobal(buffer);
+                buffer = IntPtr.Zero;
+                bufferSize = 0;
             }
 
             buffer = Marshal.AllocHGlobal((int)need);
@@ -105,7 +112,12 @@ internal static class PdhInterop
         for (int i = 0; i < count; i++)
         {
             var item = Marshal.PtrToStructure<PdhCounterValueItem>(IntPtr.Add(buffer, i * itemSize));
-            if (item.Value.CStatus != 0 || item.Value.DoubleValue <= 0 || item.Name == IntPtr.Zero)
+            if (item.Value.CStatus != 0 || item.Name == IntPtr.Zero)
+            {
+                continue;
+            }
+
+            if (allowZero ? item.Value.DoubleValue < 0 : item.Value.DoubleValue <= 0)
             {
                 continue;
             }
@@ -113,7 +125,7 @@ internal static class PdhInterop
             results.Add((Marshal.PtrToStringUni(item.Name) ?? string.Empty, item.Value.DoubleValue));
         }
 
-        return results.Count > 0;
+        return allowZero || results.Count > 0;
     }
 }
 
@@ -155,8 +167,8 @@ internal sealed class PdhArrayBuffer : IDisposable
     private IntPtr _buffer;
     private uint _size;
 
-    public bool Read(IntPtr counter, List<(string Instance, double Value)> results)
-        => PdhInterop.TryReadArray(counter, ref _buffer, ref _size, results);
+    public bool Read(IntPtr counter, List<(string Instance, double Value)> results, bool allowZero = false)
+        => PdhInterop.TryReadArray(counter, ref _buffer, ref _size, results, allowZero);
 
     public void Dispose()
     {

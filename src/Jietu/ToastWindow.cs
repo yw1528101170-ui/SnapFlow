@@ -49,8 +49,6 @@ public sealed class ToastWindow : IDisposable, IToastSink
     // 液态玻璃：提示窗背后的画面抓屏模糊后贴进胶囊（与 OSD 同一套 ScreenGlass）。
     // 合成一次十几毫秒，按 GlassRefreshMs 节流 + 内容签名比对 + 失败退避。
     private ScreenGlass? _glass;
-    private long _glassAt;
-    private int _glassFailedStreak;
     private const long GlassRefreshMs = 140;
     private float _widthVelocity;
     private float _presence;
@@ -265,8 +263,7 @@ public sealed class ToastWindow : IDisposable, IToastSink
                 _widthVelocity = 0f;
                 _spin = 0f;
                 // 新文案：位置/宽度都会变，强制下一帧重新合成玻璃
-                _glassAt = 0;
-                _glassFailedStreak = 0;
+                _glass?.ResetThrottle();
             }
             else
             {
@@ -521,28 +518,11 @@ public sealed class ToastWindow : IDisposable, IToastSink
         int capX = bufferX + (int)MathF.Round(bufferW - pad - capW);
         int capY = bufferY + (int)MathF.Round(pad + offsetY);
 
-        long now = Environment.TickCount64;
-        if (now - _glassAt >= GlassRefreshMs)
-        {
-            var result = _glass.Compose(
-                capX, capY, (int)MathF.Ceiling(capW), (int)MathF.Ceiling(capH),
-                GlassSurface.LensWidth(snap.Scale), GlassSurface.BlurRadius(snap.Scale, capH), 0.45f,
-                capH * 0.5f, snap.Scale, topRounded: true);
-            if (result != ScreenGlass.Result.Failed)
-            {
-                _glassAt = now;
-                _glassFailedStreak = 0;
-            }
-            else
-            {
-                // 失败（锁屏 / UAC / 全黑壁纸）也要推进时间基点并指数退避：
-                // 不推进的话动画期间每个渲染帧都会重试一次 BitBlt + 模糊合成
-                _glassFailedStreak = Math.Min(_glassFailedStreak + 1, 6);
-                _glassAt = now - GlassRefreshMs + (GlassRefreshMs << _glassFailedStreak);
-            }
-        }
-
-        return _glass.Image;
+        return _glass.ComposeThrottled(
+            GlassRefreshMs,
+            capX, capY, (int)MathF.Ceiling(capW), (int)MathF.Ceiling(capH),
+            GlassSurface.LensWidth(snap.Scale), GlassSurface.BlurRadius(snap.Scale, capH), 0.45f,
+            capH * 0.5f, snap.Scale, topRounded: true);
     }
 
     private void HideInternal()

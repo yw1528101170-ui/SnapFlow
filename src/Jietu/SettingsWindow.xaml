@@ -383,7 +383,7 @@
                                                        Text="框选区域、单击选中窗口，或按 Enter 全屏截图"/>
                                         </StackPanel>
                                         <Button x:Name="RegionHotkeyBtn" Grid.Column="2" Style="{StaticResource HotkeyButtonStyle}"
-                                                Click="OnRegionHotkeyClick" KeyDown="OnHotkeyDown" ToolTipService.ToolTip="点击后直接按下新快捷键">
+                                                Click="OnRegionHotkeyClick" KeyDown="OnHotkeyDown" LostFocus="OnHotkeyLostFocus" ToolTipService.ToolTip="点击后直接按下新快捷键">
                                             <StackPanel x:Name="RegionKeycapsHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/>
                                         </Button>
                                     </Grid>
@@ -399,7 +399,7 @@
                                                        Text="快速呼出历史记录与便签面板"/>
                                         </StackPanel>
                                         <Button x:Name="HistoryHotkeyBtn" Grid.Column="2" Style="{StaticResource HotkeyButtonStyle}"
-                                                Click="OnHistoryHotkeyClick" KeyDown="OnHotkeyDown" ToolTipService.ToolTip="点击后直接按下新快捷键">
+                                                Click="OnHistoryHotkeyClick" KeyDown="OnHotkeyDown" LostFocus="OnHotkeyLostFocus" ToolTipService.ToolTip="点击后直接按下新快捷键">
                                             <StackPanel x:Name="HistoryKeycapsHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/>
                                         </Button>
                                     </Grid>
@@ -415,7 +415,7 @@
                                                        Text="唤出本地加密密码库（锁定时进入解锁）"/>
                                         </StackPanel>
                                         <Button x:Name="VaultHotkeyBtn" Grid.Column="2" Style="{StaticResource HotkeyButtonStyle}"
-                                                Click="OnVaultHotkeyClick" KeyDown="OnHotkeyDown" ToolTipService.ToolTip="点击后直接按下新快捷键">
+                                                Click="OnVaultHotkeyClick" KeyDown="OnHotkeyDown" LostFocus="OnHotkeyLostFocus" ToolTipService.ToolTip="点击后直接按下新快捷键">
                                             <StackPanel x:Name="VaultKeycapsHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/>
                                         </Button>
                                     </Grid>
@@ -431,7 +431,7 @@
                                                        Text="打开单栏、所见即所得的 Markdown 编辑窗口"/>
                                         </StackPanel>
                                         <Button x:Name="MarkdownHotkeyBtn" Grid.Column="2" Style="{StaticResource HotkeyButtonStyle}"
-                                                Click="OnMarkdownHotkeyClick" KeyDown="OnHotkeyDown" ToolTipService.ToolTip="点击后直接按下新快捷键">
+                                                Click="OnMarkdownHotkeyClick" KeyDown="OnHotkeyDown" LostFocus="OnHotkeyLostFocus" ToolTipService.ToolTip="点击后直接按下新快捷键">
                                             <StackPanel x:Name="MarkdownKeycapsHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/>
                                         </Button>
                                     </Grid>

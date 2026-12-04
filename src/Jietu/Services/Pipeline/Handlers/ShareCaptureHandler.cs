@@ -8,7 +8,10 @@ internal sealed class ShareCaptureHandler : ICaptureActionHandler
 
     public async Task ExecuteAsync(PostCaptureContext context)
     {
-        await BitmapCaptureHandler.ExecuteBitmapAsync(context);
-        context.Toast.Show("截图已复制，可在聊天窗口直接粘贴发送");
+        var shot = await BitmapCaptureHandler.ExecuteBitmapAsync(context);
+        if (shot.ClipboardOk && !shot.Pasted)
+        {
+            context.Toast.Show("截图已复制，可在聊天窗口直接粘贴发送");
+        }
     }
 }

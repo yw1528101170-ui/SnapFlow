@@ -370,6 +370,11 @@ public sealed partial class PasswordWindow
         busyBody.Children.Add(progressText);
         busyBody.Children.Add(bar);
 
+        if (_activeDialog != null || Content.XamlRoot == null)
+        {
+            return;
+        }
+
         var busyDialog = new ContentDialog
         {
             Title = "修改主密码",
@@ -382,6 +387,7 @@ public sealed partial class PasswordWindow
         using var cancellation = new CancellationTokenSource();
         busyDialog.CloseButtonClick += (_, _) => cancellation.Cancel();
 
+        _activeDialog = busyDialog;
         var showTask = busyDialog.ShowAsync().AsTask();
         try
         {
@@ -407,8 +413,19 @@ public sealed partial class PasswordWindow
         {
             newBox.Password = "";
             confirmBox.Password = "";
-            // ShowAsync 的 Task 在 Hide 之后完成；不 await 也可以，但要观察异常避免未处理。
-            _ = showTask.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+            // ShowAsync 的 Task 在 Hide 之后完成；待其收尾后清理 _activeDialog 并观察异常避免未处理。
+            try
+            {
+                await showTask;
+            }
+            catch
+            {
+                // 忽略隐藏时产生的异常
+            }
+            if (ReferenceEquals(_activeDialog, busyDialog))
+            {
+                _activeDialog = null;
+            }
         }
     }
 }

@@ -74,7 +74,8 @@ public sealed partial class SettingsWindow
         _osdPreviewRendering = true;
         try
         {
-            var bitmap = OsdPreviewRenderer.Render(scale, metrics);
+            var metricsSnapshot = metrics;
+            var bitmap = await Task.Run(() => OsdPreviewRenderer.Render(scale, metricsSnapshot));
             if (bitmap is not { } bmp)
             {
                 return;

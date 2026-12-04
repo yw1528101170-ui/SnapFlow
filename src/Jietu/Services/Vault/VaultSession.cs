@@ -31,6 +31,7 @@ public sealed partial class VaultSession : IDisposable
     /// 否则会出现"密钥已清零而保存任务仍在使用"的崩溃或坏文件。
     /// </summary>
     private readonly SemaphoreSlim _keyGate = new(1, 1);
+    private long _keyGeneration;
 
     /// <summary>头的读写锁：头是 struct，后台写、UI 读，不加锁可能出现撕裂读。</summary>
     private readonly Lock _headerGate = new();
@@ -331,6 +332,7 @@ public sealed partial class VaultSession : IDisposable
                     var previous = _key;
                     _key = newKey;
                     newKey = null;
+                    Interlocked.Increment(ref _keyGeneration);
                     previous?.Dispose();
                     WriteHeader(header);
                 }
@@ -487,6 +489,7 @@ public sealed partial class VaultSession : IDisposable
         _data = null;
         _key?.Dispose();
         _key = null;
+        Interlocked.Increment(ref _keyGeneration);
 
         _idleTimer.Stop();
 
@@ -604,6 +607,7 @@ public sealed partial class VaultSession : IDisposable
     {
         _key?.Dispose();
         _key = key;
+        Interlocked.Increment(ref _keyGeneration);
         WriteHeader(header);
         _data = data;
         _state = VaultState.Unlocked;

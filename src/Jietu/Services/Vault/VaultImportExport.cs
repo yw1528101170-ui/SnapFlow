@@ -109,9 +109,21 @@ public static class VaultImportExport
     public static int MergeInto(VaultData target, IEnumerable<VaultEntry> incoming)
     {
         var index = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var existing in target.Entries)
         {
             index.Add(DedupeKey(existing.Title, existing.Username));
+            if (!string.IsNullOrEmpty(existing.Id))
+            {
+                usedIds.Add(existing.Id);
+            }
+        }
+        foreach (var binned in target.RecycleBin)
+        {
+            if (!string.IsNullOrEmpty(binned.Id))
+            {
+                usedIds.Add(binned.Id);
+            }
         }
 
         var added = 0;
@@ -119,6 +131,12 @@ public static class VaultImportExport
         {
             if (index.Add(DedupeKey(entry.Title, entry.Username)))
             {
+                if (string.IsNullOrEmpty(entry.Id) || !usedIds.Add(entry.Id))
+                {
+                    entry.Id = Guid.NewGuid().ToString("N");
+                    usedIds.Add(entry.Id);
+                }
+
                 target.Entries.Add(entry);
                 added++;
             }
@@ -232,6 +250,16 @@ public static class VaultImportExport
         ArgumentNullException.ThrowIfNull(raw);
 
         var read = VaultStore.ClassifyBytes(raw);
+        if (VaultOpenPipeline.Precheck(read) is { } blocked)
+        {
+            return blocked;
+        }
+
+        if (string.IsNullOrEmpty(backupPassword))
+        {
+            return VaultOpenResult.Fail(VaultOpenStatus.AuthenticationFailed, "备份口令不能为空");
+        }
+
         var passwordBytes = Encoding.UTF8.GetBytes(backupPassword);
         VaultMemoryDebug.Track("backup-password-utf8-open", passwordBytes);
         try
