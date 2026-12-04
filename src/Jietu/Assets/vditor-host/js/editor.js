@@ -6,6 +6,7 @@ let scriptPromise = null;
 let suppressInput = false;
 let changeTimer = null;
 let changePending = false;
+let cachedInputValue = null;
 let focusEnabled = false;
 let currentTheme = "light";
 let onInputCallback = null;
@@ -155,11 +156,13 @@ export async function ensureEditorMounted({ theme = "light", initialValue = "", 
             hljs: { style: dark ? "github-dark" : "github", lineNumber: true },
           },
           input: (value) => {
+            const text = typeof value === "string" ? value : getEditorValue();
             if (!suppressInput) {
+              cachedInputValue = typeof text === "string" ? text : null;
               queueChange();
             }
             if (onInputCallback) {
-              onInputCallback(typeof value === "string" ? value : getEditorValue());
+              onInputCallback(text);
             }
           },
           after: () => {
@@ -192,6 +195,7 @@ export function setEditorValue(text) {
     return;
   }
   suppressInput = true;
+  cachedInputValue = null;
   editor.setValue(text || "");
   setTimeout(() => {
     suppressInput = false;
@@ -202,6 +206,7 @@ export function insertEditorMarkdown(markdown) {
   if (!editor || !markdown) {
     return;
   }
+  cachedInputValue = null;
   if (typeof editor.insertValue === "function") {
     editor.insertValue(markdown, true);
   }
@@ -290,7 +295,9 @@ export function flushChange(force = false) {
     return;
   }
   changePending = false;
-  post("change", getEditorValue() ?? "");
+  const cached = !force ? cachedInputValue : null;
+  cachedInputValue = null;
+  post("change", cached !== null ? cached : (getEditorValue() ?? ""));
 }
 
 export function cancelPendingChange() {
@@ -299,6 +306,7 @@ export function cancelPendingChange() {
     changeTimer = null;
   }
   changePending = false;
+  cachedInputValue = null;
 }
 
 function handleImageFiles(files) {

@@ -6,9 +6,13 @@ namespace Jietu;
 /// <see cref="Raw"/> 保留原始字节是刻意的：解锁失败的诊断需要"文件多少字节、分类是什么"，
 /// 而这些都是可以安全记录的（不含明文）。明文只在 <see cref="Body"/> 被解密后存在于内存。
 /// </summary>
-public readonly record struct VaultFileRead(byte[] Raw, VaultFileKind Kind, VaultHeader Header, byte[]? Body, bool IoFailed = false)
+public readonly record struct VaultFileRead(byte[] Raw, VaultFileKind Kind, VaultHeader Header, bool HasBody = false, bool IoFailed = false)
 {
     public long Length => Raw.LongLength;
+
+    public ReadOnlySpan<byte> BodySpan => HasBody ? Raw.AsSpan(VaultFormat.HeaderLength) : ReadOnlySpan<byte>.Empty;
+
+    public byte[]? Body => HasBody ? Raw[VaultFormat.HeaderLength..] : null;
 }
 
 /// <summary>
@@ -42,7 +46,7 @@ public static class VaultStore
         {
             if (!File.Exists(path))
             {
-                return new VaultFileRead([], VaultFileKind.Missing, default, null);
+                return new VaultFileRead([], VaultFileKind.Missing, default);
             }
 
             var raw = File.ReadAllBytes(path);
@@ -52,7 +56,7 @@ public static class VaultStore
         {
             Log.Error(ex);
             LastNotice = VaultMessages.VaultReadFailed(ex.Message);
-            return new VaultFileRead([], VaultFileKind.Missing, default, null, IoFailed: true);
+            return new VaultFileRead([], VaultFileKind.Missing, default, HasBody: false, IoFailed: true);
         }
     }
 
@@ -67,11 +71,11 @@ public static class VaultStore
         var kind = VaultFormat.Classify(raw);
         if (kind == VaultFileKind.V2 && VaultFormat.TryReadHeader(raw, out var header, out _))
         {
-            return new VaultFileRead(raw, kind, header, raw[VaultFormat.HeaderLength..]);
+            return new VaultFileRead(raw, kind, header, HasBody: true);
         }
 
         // 非 V2 一律不给 Body：调用方在类型上就拿不到"可解密的体"，不必靠自觉不去解。
-        return new VaultFileRead(raw, kind, default, null);
+        return new VaultFileRead(raw, kind, default);
     }
 
     /// <summary>

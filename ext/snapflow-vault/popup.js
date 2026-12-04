@@ -110,20 +110,6 @@ async function pairIfNeeded(token) {
 async function fetchLogins(url, { preserveOnError = false } = {}) {
     const token = await getToken();
 
-    let status;
-    try {
-        status = await sendNative({ type: "status" });
-    } catch (err) {
-        if (!preserveOnError) clearList();
-        disconnectedHint(err.message || err);
-        return null;
-    }
-    if (status.integration === false) {
-        clearList();
-        notEnabledHint();
-        return null;
-    }
-
     let result;
     try {
         result = await sendNative({ type: "get-logins", token, url });

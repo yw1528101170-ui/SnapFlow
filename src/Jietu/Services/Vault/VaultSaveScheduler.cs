@@ -71,6 +71,10 @@ public sealed class VaultSaveScheduler : IDisposable
     /// <summary>当前保存状态（可在任意线程读）。</summary>
     public VaultSaveState State => _state;
 
+    public bool HasUnsavedChanges =>
+        Interlocked.Read(ref _dirtyVersion) > Interlocked.Read(ref _savedVersion)
+        || Volatile.Read(ref _inFlight) > 0;
+
     public DateTimeOffset? LastSavedUtc { get; private set; }
 
     /// <summary>最近一次失败的用户可见原因；成功时清空。</summary>

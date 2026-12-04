@@ -294,22 +294,28 @@ internal static class AnnotationRenderer
         var maxX = Math.Min(width - 1, (int)Math.Ceiling(cx + half) - 1);
         var minY = Math.Max(0, (int)Math.Floor(cy - half));
         var maxY = Math.Min(height - 1, (int)Math.Ceiling(cy + half) - 1);
+        if (minX > maxX || minY > maxY || width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        var pixel32 = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
+        uint color = (uint)(b | (g << 8) | (r << 16) | (255 << 24));
         for (var y = minY; y <= maxY; y++)
         {
             var dy = y - cy;
-            for (var x = minX; x <= maxX; x++)
+            var rem = limit - (dy * dy);
+            if (rem < 0)
             {
-                var dx = x - cx;
-                if ((dx * dx) + (dy * dy) > limit)
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                var i = (y * width + x) * 4;
-                pixels[i] = b;
-                pixels[i + 1] = g;
-                pixels[i + 2] = r;
-                pixels[i + 3] = 255;
+            var dxMax = (int)Math.Floor(Math.Sqrt(rem));
+            var x0 = Math.Max(minX, cx - dxMax);
+            var x1 = Math.Min(maxX, cx + dxMax);
+            if (x1 >= x0)
+            {
+                pixel32.Slice(y * width + x0, x1 - x0 + 1).Fill(color);
             }
         }
     }
@@ -928,9 +934,9 @@ internal static class AnnotationRenderer
         for (var x = x0; x <= x1; x++)
         {
             var idx = rowStart + (x * 4);
-            pixels[idx] = (byte)((pixels[idx] * 40) / 100);
-            pixels[idx + 1] = (byte)((pixels[idx + 1] * 40) / 100);
-            pixels[idx + 2] = (byte)((pixels[idx + 2] * 40) / 100);
+            pixels[idx] = (byte)((pixels[idx] * 26215u) >> 16);
+            pixels[idx + 1] = (byte)((pixels[idx + 1] * 26215u) >> 16);
+            pixels[idx + 2] = (byte)((pixels[idx + 2] * 26215u) >> 16);
         }
     }
 

@@ -100,8 +100,8 @@ public sealed partial class OverlayWindow
         }
 
         var on = _strokeDip == dip;
-        dot.Fill = new SolidColorBrush(on ? EmphasisColor : MutedColor);
-        button.Background = new SolidColorBrush(on ? SelectionChipColor : Microsoft.UI.Colors.Transparent);
+        dot.Fill = on ? _glyphOnBrush : _mutedBrush;
+        button.Background = on ? _selectionChipBrush : TransparentBrush;
     }
 
     private async void OnSaveAs(object sender, RoutedEventArgs e)
@@ -344,8 +344,8 @@ public sealed partial class OverlayWindow
     private void PaintFont(Button button, int dip)
     {
         var on = _fontDip == dip;
-        button.Background = new SolidColorBrush(on ? SelectionChipColor : Microsoft.UI.Colors.Transparent);
-        button.Foreground = new SolidColorBrush(on ? EmphasisColor : MutedColor);
+        button.Background = on ? _selectionChipBrush : TransparentBrush;
+        button.Foreground = on ? _glyphOnBrush : _mutedBrush;
         if (button.Content is TextBlock label)
         {
             label.Foreground = button.Foreground;

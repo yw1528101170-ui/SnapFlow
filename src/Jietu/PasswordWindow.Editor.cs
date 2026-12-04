@@ -245,6 +245,11 @@ public sealed partial class PasswordWindow
     /// 实时密码强度：与密码体检同一口径（<see cref="PasswordGenerator.EstimatePasswordEntropy"/>）。
     /// 分级：弱（&lt;50 bit 或长度 &lt;10）/ 一般（&lt;70）/ 强（&lt;100）/ 极强。
     /// </summary>
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush StrengthWeakBrush = new(Windows.UI.Color.FromArgb(255, 255, 93, 93));
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush StrengthFairBrush = new(Windows.UI.Color.FromArgb(255, 255, 185, 0));
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush StrengthStrongBrush = new(Windows.UI.Color.FromArgb(255, 108, 203, 95));
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush StrengthMaxBrush = new(Windows.UI.Color.FromArgb(255, 76, 194, 255));
+
     private void UpdatePasswordStrength()
     {
         var password = CurrentPassword;
@@ -257,38 +262,38 @@ public sealed partial class PasswordWindow
         var (bits, _) = PasswordGenerator.EstimatePasswordEntropy(password);
         var weakByLength = password.Length < 10;
         string label;
-        Windows.UI.Color color;
+        Microsoft.UI.Xaml.Media.SolidColorBrush strengthBrush;
         int percent;
         if (weakByLength || bits < 50)
         {
             label = weakByLength ? "弱 · 建议至少 10 个字符" : "弱 · 容易被暴力破解";
-            color = Windows.UI.Color.FromArgb(255, 255, 93, 93);
+            strengthBrush = StrengthWeakBrush;
             percent = 25;
         }
         else if (bits < 70)
         {
             label = "一般 · 建议再加长一些";
-            color = Windows.UI.Color.FromArgb(255, 255, 185, 0);
+            strengthBrush = StrengthFairBrush;
             percent = 50;
         }
         else if (bits < 100)
         {
             label = "强";
-            color = Windows.UI.Color.FromArgb(255, 108, 203, 95);
+            strengthBrush = StrengthStrongBrush;
             percent = 75;
         }
         else
         {
             label = "极强";
-            color = Windows.UI.Color.FromArgb(255, 76, 194, 255);
+            strengthBrush = StrengthMaxBrush;
             percent = 100;
         }
 
         EditorStrengthPanel.Visibility = Visibility.Visible;
         EditorStrengthBar.Value = percent;
-        EditorStrengthBar.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
+        EditorStrengthBar.Foreground = strengthBrush;
         EditorStrengthText.Text = $"{label}（约 {Math.Round(bits)} bit）";
-        EditorStrengthText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(color);
+        EditorStrengthText.Foreground = strengthBrush;
     }
 
     /// <summary>TOTP 密钥即时校验：非空但不是合法 Base32 时给出行内提示（不阻断保存）。</summary>

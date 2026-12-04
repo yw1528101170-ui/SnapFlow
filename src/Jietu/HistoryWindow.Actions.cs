@@ -169,14 +169,14 @@ public sealed partial class HistoryWindow
     {
         try
         {
-            string? rawText = row.RecognizedText ?? _host.ReadText(row.Id);
+            string? rawText = row.RecognizedText ?? await Task.Run(() => _host.ReadText(row.Id));
             if (string.IsNullOrWhiteSpace(rawText) && !string.IsNullOrEmpty(row.ImagePath))
             {
                 rawText = await OcrService.ReadAsync(await File.ReadAllBytesAsync(row.ImagePath));
             }
             if (!string.IsNullOrWhiteSpace(rawText))
             {
-                CodeExtractResult codeExtractResult = CodeExtractService.Process(rawText);
+                CodeExtractResult codeExtractResult = await Task.Run(() => CodeExtractService.Process(rawText));
                 _host.CopyCodeMarkdown(codeExtractResult.Markdown, codeExtractResult.Language);
             }
         }

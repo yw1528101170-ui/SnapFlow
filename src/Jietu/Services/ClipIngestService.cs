@@ -46,9 +46,10 @@ internal sealed class ClipIngestService
         }
 
         ClipRecord? added = null;
+        string? existingImagePath = null;
         try
         {
-            added = _store.TryAdd(ClipKind.Image, null, written, hash, source);
+            added = _store.TryAddWithPath(ClipKind.Image, null, written, hash, source, out existingImagePath);
         }
         catch
         {
@@ -60,7 +61,7 @@ internal sealed class ClipIngestService
         // 记录指向别的文件时，刚写的副本都是孤儿，及时删掉。
         DeleteUnused(written, added?.ImagePath);
 
-        var kept = added?.ImagePath ?? written ?? _store.ImagePathForHash(hash);
+        var kept = added?.ImagePath ?? existingImagePath ?? written ?? _store.ImagePathForHash(hash);
         return (added, kept);
     }
 

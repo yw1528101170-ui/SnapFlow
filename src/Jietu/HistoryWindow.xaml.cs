@@ -47,6 +47,7 @@ public sealed partial class HistoryWindow : Window
     private readonly HashSet<string> _loadedIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _hidden = new(StringComparer.Ordinal);
     private ClipRow? _watched;
+    private CancellationTokenSource? _searchCts;
     private bool _previewExplicitlyOpened;
     private bool _previewOpen;
     private int _previewToken;
@@ -169,6 +170,7 @@ public sealed partial class HistoryWindow : Window
     {
         _open = false;
         _searchTimer.Stop();
+        CancelPendingSearch();
         ClearConfirmFlyout?.Hide();
         _hiding = true;
         AppWindow.Hide();
@@ -249,6 +251,7 @@ public sealed partial class HistoryWindow : Window
     internal void Reload()
     {
         _epoch++;
+        CancelPendingSearch();
         _rows.Clear();
         _loadedIds.Clear();
         _hidden.Clear();
@@ -262,6 +265,16 @@ public sealed partial class HistoryWindow : Window
         }
     }
 
+    private void CancelPendingSearch()
+    {
+        var previous = Interlocked.Exchange(ref _searchCts, null);
+        if (previous != null)
+        {
+            try { previous.Cancel(); } catch { }
+            previous.Dispose();
+        }
+    }
+
     private async void LoadPage()
     {
         if (_loadingPage || !_hasMore || !_open)
@@ -269,6 +282,10 @@ public sealed partial class HistoryWindow : Window
             return;
         }
         _loadingPage = true;
+        CancelPendingSearch();
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        var token = cts.Token;
         int epoch = _epoch;
         string search = SearchBox.Text;
         string filter = FilterKey;
@@ -276,7 +293,15 @@ public sealed partial class HistoryWindow : Window
         IReadOnlyList<ClipRecord>? records = null;
         try
         {
-            records = await Task.Run(() => _host.Search(search, filter, 48, cursor));
+            records = await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                return _host.Search(search, filter, 48, cursor);
+            }, token);
+        }
+        catch (OperationCanceledException)
+        {
+            // 查询已被新请求或关窗取消，无需记录日志
         }
         catch (Exception ex)
         {
@@ -284,7 +309,7 @@ public sealed partial class HistoryWindow : Window
         }
         try
         {
-            if (epoch != _epoch || !_open)
+            if (token.IsCancellationRequested || epoch != _epoch || !_open)
             {
                 _loadingPage = false;
                 if (_open && epoch != _epoch)

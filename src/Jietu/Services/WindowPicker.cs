@@ -12,6 +12,7 @@ internal static class WindowPicker
     private static int _refreshing;
     private static IntPtr _cachedParentHwnd;
     private static long _cachedChildrenTime;
+    private static int _childrenRefreshing;
     private static List<WindowBounds> _cachedChildren = [];
     private static readonly object ChildGate = new();
 
@@ -84,19 +85,27 @@ internal static class WindowPicker
         var levels = new List<WindowBounds>();
         long now = Environment.TickCount64;
         List<WindowBounds> children;
+        var needRefresh = false;
         lock (ChildGate)
         {
-            if (_cachedParentHwnd == parent.Hwnd && now - _cachedChildrenTime < 500)
+            if (_cachedParentHwnd == parent.Hwnd)
             {
                 children = _cachedChildren;
+                needRefresh = now - _cachedChildrenTime >= 500;
             }
             else
             {
-                children = QueryAllChildren(parent.Hwnd);
                 _cachedParentHwnd = parent.Hwnd;
-                _cachedChildren = children;
-                _cachedChildrenTime = now;
+                _cachedChildren = [];
+                _cachedChildrenTime = 0;
+                children = _cachedChildren;
+                needRefresh = true;
             }
+        }
+
+        if (needRefresh)
+        {
+            KickChildren(parent.Hwnd);
         }
 
         foreach (var bounds in children)
@@ -116,9 +125,38 @@ internal static class WindowPicker
         return new ElementStack(parent.Hwnd, levels.ToArray());
     }
 
+    private static void KickChildren(IntPtr parentHwnd)
+    {
+        if (Interlocked.CompareExchange(ref _childrenRefreshing, 1, 0) != 0)
+        {
+            return;
+        }
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                var queried = QueryAllChildren(parentHwnd);
+                lock (ChildGate)
+                {
+                    if (_cachedParentHwnd == parentHwnd)
+                    {
+                        _cachedChildren = queried;
+                        _cachedChildrenTime = Environment.TickCount64;
+                    }
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _childrenRefreshing, 0);
+            }
+        });
+    }
+
     private static List<WindowBounds> QueryAllChildren(IntPtr parent)
     {
         var result = new List<WindowBounds>();
+        var grid = new Dictionary<(int, int), List<WindowBounds>>();
         NativeMethods.EnumChildWindows(parent, (hwnd, _) =>
         {
             if (hwnd == parent || !NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
@@ -138,25 +176,47 @@ internal static class WindowPicker
             }
 
             var bounds = new WindowBounds(hwnd, rect.Left, rect.Top, rect.Width, rect.Height);
+            var gx = FloorDiv(bounds.X, 6);
+            var gy = FloorDiv(bounds.Y, 6);
             var duplicate = false;
-            for (var i = 0; i < result.Count; i++)
+            for (var dx = -1; dx <= 1 && !duplicate; dx++)
             {
-                if (Near(result[i], bounds))
+                for (var dy = -1; dy <= 1 && !duplicate; dy++)
                 {
-                    duplicate = true;
-                    break;
+                    if (!grid.TryGetValue((gx + dx, gy + dy), out var bucket))
+                    {
+                        continue;
+                    }
+
+                    for (var i = 0; i < bucket.Count; i++)
+                    {
+                        if (Near(bucket[i], bounds))
+                        {
+                            duplicate = true;
+                            break;
+                        }
+                    }
                 }
             }
 
             if (!duplicate)
             {
                 result.Add(bounds);
+                if (!grid.TryGetValue((gx, gy), out var cell))
+                {
+                    cell = new List<WindowBounds>(2);
+                    grid[(gx, gy)] = cell;
+                }
+                cell.Add(bounds);
             }
 
             return true;
         }, IntPtr.Zero);
         return result;
     }
+
+    private static int FloorDiv(int value, int divisor)
+        => value >= 0 ? value / divisor : (value - divisor + 1) / divisor;
 
     private static bool Near(WindowBounds left, WindowBounds right)
     {

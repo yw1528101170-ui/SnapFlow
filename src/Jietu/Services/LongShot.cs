@@ -12,86 +12,101 @@ internal static class LongShot
         Action<int, int>? onProgress = null,
         CancellationToken cancellationToken = default)
     {
-        if (width < 16 || height < 40 || width > 7680 || height > 4320)
+        if (width < 16 || height < 40 || width > 7680 || height > 4320 || width > 8000 || height > 8000)
         {
             return null;
         }
 
         Thread.Sleep(60);
         NativeMethods.DwmFlush();
-        var first = CaptureService.CopyRect(x, y, width, height);
-        if (first == null)
+
+        var screen = NativeMethods.GetDC(IntPtr.Zero);
+        if (screen == IntPtr.Zero)
         {
             return null;
         }
 
-        // 激活被滚动的目标窗口并将鼠标置于选区中部偏下
-        var target = NativeMethods.WindowFromPoint(new NativeMethods.Point { X = x + (width / 2), Y = y + (height / 2) });
-        if (target != IntPtr.Zero)
+        try
         {
-            NativeMethods.GetWindowThreadProcessId(target, out var pid);
-            if (pid != (uint)Environment.ProcessId)
+            using var dib = DibSection.TryCreate(width, height, screen);
+            var first = CaptureService.CopyRectWith(screen, dib, x, y, width, height);
+            if (first == null)
             {
-                NativeMethods.SetForegroundWindow(target);
+                return null;
             }
+
+            // 激活被滚动的目标窗口并将鼠标置于选区中部偏下
+            var target = NativeMethods.WindowFromPoint(new NativeMethods.Point { X = x + (width / 2), Y = y + (height / 2) });
+            if (target != IntPtr.Zero)
+            {
+                NativeMethods.GetWindowThreadProcessId(target, out var pid);
+                if (pid != (uint)Environment.ProcessId)
+                {
+                    NativeMethods.SetForegroundWindow(target);
+                }
+            }
+
+            NativeMethods.SetCursorPos(x + (width / 2), y + Math.Max(16, height * 3 / 4));
+            var frames = new List<byte[]> { first };
+            var skips = new List<int> { 0 };
+            var previous = first;
+            var total = height;
+
+            onProgress?.Invoke(1, total);
+
+            // 最多自动滚动拼接 25 屏，限制最大高度与像素总数防止超大图 OOM（约 160MB BGRA 缓冲）
+            const int maxSteps = 25;
+            const int maxHeight = 20000;
+            const long maxTotalPixels = 40_000_000;
+
+            for (var step = 1; step <= maxSteps && total < maxHeight && ((long)width * total < maxTotalPixels); step++)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                ScrollDown();
+                // 等待页面平滑滚动与渲染稳定；可被取消立即中断等待
+                if (cancellationToken.WaitHandle.WaitOne(200))
+                {
+                    break;
+                }
+
+                var next = CaptureService.CopyRectWith(screen, dib, x, y, width, height);
+                if (next == null || NearlySame(previous, next))
+                {
+                    // 到达底部或页面未滚动
+                    break;
+                }
+
+                // 精准粗细双层像素位移匹配 (包含粘性顶部与滚动条剔除)
+                var fresh = FindFresh(previous, next, width, height);
+                if (fresh < 6 || fresh > height - 6)
+                {
+                    break;
+                }
+
+                frames.Add(next);
+                skips.Add(height - fresh);
+                total += fresh;
+                previous = next;
+
+                onProgress?.Invoke(frames.Count, total);
+            }
+
+            if (frames.Count <= 1)
+            {
+                return null;
+            }
+
+            var joined = Join(frames, skips, width, height, total, out var finalHeight);
+            return new Result(joined, width, finalHeight);
         }
-
-        NativeMethods.SetCursorPos(x + (width / 2), y + Math.Max(16, height * 3 / 4));
-        var frames = new List<byte[]> { first };
-        var skips = new List<int> { 0 };
-        var previous = first;
-        var total = height;
-
-        onProgress?.Invoke(1, total);
-
-        // 最多自动滚动拼接 25 屏，限制最大高度与像素总数防止超大图 OOM（约 160MB BGRA 缓冲）
-        const int maxSteps = 25;
-        const int maxHeight = 20000;
-        const long maxTotalPixels = 40_000_000;
-
-        for (var step = 1; step <= maxSteps && total < maxHeight && ((long)width * total < maxTotalPixels); step++)
+        finally
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                break;
-            }
-
-            ScrollDown();
-            // 等待页面平滑滚动与渲染稳定；可被取消立即中断等待
-            if (cancellationToken.WaitHandle.WaitOne(200))
-            {
-                break;
-            }
-
-            var next = CaptureService.CopyRect(x, y, width, height);
-            if (next == null || NearlySame(previous, next))
-            {
-                // 到达底部或页面未滚动
-                break;
-            }
-
-            // 精准粗细双层像素位移匹配 (包含粘性顶部与滚动条剔除)
-            var fresh = FindFresh(previous, next, width, height);
-            if (fresh < 6 || fresh > height - 6)
-            {
-                break;
-            }
-
-            frames.Add(next);
-            skips.Add(height - fresh);
-            total += fresh;
-            previous = next;
-
-            onProgress?.Invoke(frames.Count, total);
+            NativeMethods.ReleaseDC(IntPtr.Zero, screen);
         }
-
-        if (frames.Count <= 1)
-        {
-            return null;
-        }
-
-        var joined = Join(frames, skips, width, height, total, out var finalHeight);
-        return new Result(joined, width, finalHeight);
     }
 
     private static void ScrollDown()

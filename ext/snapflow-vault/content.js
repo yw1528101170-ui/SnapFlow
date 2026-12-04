@@ -26,34 +26,34 @@
         return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
     }
 
-    function queryInputsDeep(root, predicate) {
-        const found = [];
+    // 单次深度遍历同时收集密码框与可见文本框，避免在复杂页面重复扫 * 两遍。
+    function collectInputsDeep(root, passwordInput) {
+        const passwords = [];
+        const texts = [];
         const stack = [root];
         while (stack.length > 0) {
             const scope = stack.pop();
             if (!scope || !scope.querySelectorAll) continue;
             for (const el of scope.querySelectorAll("*")) {
-                if (el.tagName === "INPUT" && predicate(el)) {
-                    found.push(el);
+                if (el.tagName === "INPUT") {
+                    const type = (el.getAttribute("type") || "").toLowerCase();
+                    if (type === "password") {
+                        if (isVisibleInput(el)) passwords.push(el);
+                    } else if (el !== passwordInput && (type === "text" || type === "email" || type === "" || type === "tel")) {
+                        if (isVisibleInput(el)) texts.push(el);
+                    }
                 }
                 if (el.shadowRoot) {
                     stack.push(el.shadowRoot);
                 }
             }
         }
-        return found;
-    }
-
-    // 找可见的密码框；有多个时取第一个（登录表单通常只有一个密码框）。
-    function findPasswordInputs() {
-        return queryInputsDeep(document, el => (el.getAttribute("type") || "").toLowerCase() === "password")
-            .filter(isVisibleInput);
+        return { passwords, texts };
     }
 
     // 密码框所在范围内可见、可用的文本类输入框候选（不含密码框本身）。
     function textCandidates(scope, passwordInput) {
-        return queryInputsDeep(scope, el => ["text", "email", "", "tel"].includes((el.getAttribute("type") || "").toLowerCase()))
-            .filter(el => el !== passwordInput && isVisibleInput(el));
+        return collectInputsDeep(scope, passwordInput).texts;
     }
 
     function pickSemanticUsername(candidates) {
@@ -69,9 +69,9 @@
     // ① 语义匹配：autocomplete 指明 username/email，或 name/id 含 user/email/account/login 等词；
     // ② DOM 顺序上离密码框最近的**前序**文本框（登录表单的用户名几乎总在密码框上方）。
     // 不能笼统取"最后一个"：密码框不在 form 内时范围是全文档，页面底部的搜索框/订阅邮箱会误中。
-    function findUsernameInput(passwordInput) {
-        const scope = passwordInput.closest("form") || document;
-        const candidates = textCandidates(scope, passwordInput);
+    function findUsernameInput(passwordInput, rootTexts) {
+        const form = passwordInput.closest("form");
+        const candidates = form ? textCandidates(form, passwordInput) : rootTexts.filter(el => el !== passwordInput);
 
         const semantic = pickSemanticUsername(candidates);
         if (semantic) return semantic;
@@ -92,9 +92,9 @@
             return { ok: false, error: "页面来源已变化，已取消填充。" };
         }
 
-        const passwords = findPasswordInputs();
+        const { passwords, texts } = collectInputsDeep(document, null);
         if (passwords.length === 0) {
-            const standaloneUser = pickSemanticUsername(textCandidates(document, null));
+            const standaloneUser = pickSemanticUsername(texts);
             if (username && standaloneUser) {
                 setNativeValue(standaloneUser, username);
                 standaloneUser.focus();
@@ -103,7 +103,7 @@
             return { ok: false, error: "页面上没有找到可见的密码或登录账号输入框" };
         }
 
-        const usernameInput = findUsernameInput(passwords[0]);
+        const usernameInput = findUsernameInput(passwords[0], texts);
         let filledUsername = false;
         if (username && usernameInput) {
             setNativeValue(usernameInput, username);
@@ -119,16 +119,16 @@
             return { ok: false, error: "页面来源已变化，已取消读取。" };
         }
 
-        const passwords = findPasswordInputs();
+        const { passwords, texts } = collectInputsDeep(document, null);
         if (passwords.length === 0) {
-            const standaloneUser = pickSemanticUsername(textCandidates(document, null));
+            const standaloneUser = pickSemanticUsername(texts);
             if (standaloneUser && standaloneUser.value) {
                 return { ok: true, username: standaloneUser.value, password: "" };
             }
             return { ok: false, error: "当前页面没有可见的密码输入框" };
         }
 
-        const usernameInput = findUsernameInput(passwords[0]);
+        const usernameInput = findUsernameInput(passwords[0], texts);
         return {
             ok: true,
             username: usernameInput ? (usernameInput.value || "") : "",

@@ -112,7 +112,7 @@ public sealed partial class VaultSession : IDisposable
             return VaultUnlockOutcome.Success;
         }
 
-        var read = VaultStore.Read(_vaultPath);
+        var read = await Task.Run(() => VaultStore.Read(_vaultPath));
         if (ApplyClassification(read, createCorruptBackup: true) is { } blocked)
         {
             return blocked;
@@ -170,17 +170,18 @@ public sealed partial class VaultSession : IDisposable
     /// </summary>
     public async Task CreateAsync(string masterPassword)
     {
-        ClassifyCurrentFile(createCorruptBackup: false);
+        _data = null;
+        var existingRead = await Task.Run(() => VaultStore.Read(_vaultPath));
+        ApplyClassification(existingRead, createCorruptBackup: false);
         if (Exists)
         {
-            var read = VaultStore.Read(_vaultPath);
-            if (read.Kind == VaultFileKind.LegacyV1)
+            if (existingRead.Kind == VaultFileKind.LegacyV1)
             {
                 // 开发期：v1 旧库没有真实用户，直接让用户重建。
                 // 但仍**改名留档**而不是覆盖或删除——成本是一次 File.Move，
                 // 收益是"任何情况下都不出现不可恢复的数据销毁"这条底线不被打破。
                 var orphan = _vaultPath + ".v1-orphan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                File.Move(_vaultPath, orphan, overwrite: true);
+                await Task.Run(() => File.Move(_vaultPath, orphan, overwrite: true));
                 Log.Info($"密码库：创建新库前把 v1 旧文件改名留档 → {Path.GetFileName(orphan)}");
             }
             else
@@ -564,12 +565,15 @@ public sealed partial class VaultSession : IDisposable
 
     public void Dispose()
     {
-        // 退出前尽力把最后一次编辑落盘。
+        // 退出前尽力把最后一次编辑落盘（无未落盘编辑时跳过重加密与备份轮转）。
         // 这里不能 await FlushAsync（Dispose 在 UI 线程，捕获快照要回 UI 线程 ⇒ 死锁），
-        // 所以直接同步写一次；写失败不阻断退出，但会记日志。
+        // 所以在 HasUnsavedChanges 时同步写一次；写失败不阻断退出，但会记日志。
         try
         {
-            Save();
+            if (_scheduler.HasUnsavedChanges)
+            {
+                Save();
+            }
         }
         catch (Exception ex)
         {

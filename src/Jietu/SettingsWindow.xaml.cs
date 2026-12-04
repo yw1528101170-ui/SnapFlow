@@ -39,6 +39,23 @@ public sealed partial class SettingsWindow : Window
     private string _osdPreviewSignature = string.Empty;
     private ScrollViewer? _activePanel;
 
+    private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
+    private static readonly SolidColorBrush LightComboBgBrush = new(Color.FromArgb(0xD9, 0xFB, 0xFC, 0xFF));
+    private static readonly SolidColorBrush DarkComboBgBrush = new(Color.FromArgb(0xEE, 0x1B, 0x20, 0x27));
+    private static readonly SolidColorBrush LightComboBorderBrush = new(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush DarkComboBorderBrush = new(Color.FromArgb(0x2E, 0xDC, 0xE6, 0xF2));
+
+    private sealed class RunningAppItem
+    {
+        public required RunningApp App { get; init; }
+        public required string ShortTitle { get; init; }
+        public required string Detail { get; init; }
+        public bool IsExcluded { get; init; }
+    }
+
+    private static DataTemplate? _runningAppItemTemplate;
+    private bool _pickingRunningApp;
+
     /// <summary>标题栏分区标题：与侧栏导航项一一对应。</summary>
     private static readonly Dictionary<string, (string Title, string Subtitle)> SectionCaptions = new()
     {
@@ -138,7 +155,10 @@ public sealed partial class SettingsWindow : Window
                 _ => 0
             };
             FolderBox.Text = string.IsNullOrWhiteSpace(settings.SaveFolder) ? ScreenshotFiles.DefaultFolder : settings.SaveFolder;
-            RefreshVaultSection();
+            if ((SettingsNav.SelectedItem as NavigationViewItem)?.Tag as string == "Vault")
+            {
+                RefreshVaultSection();
+            }
 
             _ignoredProcesses.Clear();
             _ignoredProcesses.AddRange(settings.IgnoredProcesses);
@@ -419,7 +439,7 @@ public sealed partial class SettingsWindow : Window
                 Height = 18,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(9),
-                Background = new SolidColorBrush(Colors.Transparent),
+                Background = TransparentBrush,
                 BorderThickness = new Thickness(0),
                 Content = new FontIcon { Glyph = "\uE711", FontSize = 9, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] },
             };
@@ -528,12 +548,8 @@ public sealed partial class SettingsWindow : Window
             }
 
             var light = box.ActualTheme == ElementTheme.Light;
-            panel.Background = new SolidColorBrush(light
-                ? Color.FromArgb(0xD9, 0xFB, 0xFC, 0xFF)
-                : Color.FromArgb(0xEE, 0x1B, 0x20, 0x27));
-            panel.BorderBrush = new SolidColorBrush(light
-                ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)
-                : Color.FromArgb(0x2E, 0xDC, 0xE6, 0xF2));
+            panel.Background = light ? LightComboBgBrush : DarkComboBgBrush;
+            panel.BorderBrush = light ? LightComboBorderBrush : DarkComboBorderBrush;
             panel.BorderThickness = new Thickness(1);
             panel.CornerRadius = new CornerRadius(10);
 
@@ -624,6 +640,11 @@ public sealed partial class SettingsWindow : Window
         }
 
         UpdateSectionCaption(tag);
+        if (tag == "Vault")
+        {
+            RefreshVaultSection();
+        }
+
         if (tag == "Osd")
         {
             StartOsdPreview();
@@ -722,72 +743,100 @@ public sealed partial class SettingsWindow : Window
     }
 
     /// <summary>点选列表：列出当前带窗口的程序，点一下就把它加进排除名单，不用知道 exe 叫什么。</summary>
-    private void OnPickRunningApp(object sender, RoutedEventArgs e)
+    private async void OnPickRunningApp(object sender, RoutedEventArgs e)
     {
-        var apps = RunningApps.List();
-        var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
-        var root = new StackPanel { Spacing = 8, Width = 380 };
-        root.Children.Add(new TextBlock
+        if (_pickingRunningApp)
         {
-            Text = "点一下即可排除；之后从该程序复制的内容不会进入历史。",
-            FontSize = 11.5,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
-        });
+            return;
+        }
 
-        if (apps.Count == 0)
+        _pickingRunningApp = true;
+        try
         {
+            var apps = await Task.Run(() => RunningApps.List());
+            var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+            var root = new StackPanel { Spacing = 8, Width = 380 };
             root.Children.Add(new TextBlock
             {
-                Text = "没有检测到带窗口的运行中程序。把那个程序打开后再来选一次即可。",
-                FontSize = 12,
+                Text = "点一下即可排除；之后从该程序复制的内容不会进入历史。",
+                FontSize = 11.5,
                 TextWrapping = TextWrapping.Wrap,
+                Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
             });
-        }
-        else
-        {
-            var wrap = new WrapPanel { MaxWidth = 372 };
-            foreach (var app in apps)
+
+            if (apps.Count == 0)
             {
-                wrap.Children.Add(BuildRunningAppChip(app, flyout));
+                root.Children.Add(new TextBlock
+                {
+                    Text = "没有检测到带窗口的运行中程序。把那个程序打开后再来选一次即可。",
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+            else
+            {
+                _runningAppItemTemplate ??= (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+                    <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" Padding="4,4">
+                            <TextBlock Text="{Binding ShortTitle}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Detail}" FontSize="11" Opacity="0.6" VerticalAlignment="Center"/>
+                        </Grid>
+                    </DataTemplate>
+                    """);
+
+                var rows = apps.Select(app =>
+                {
+                    var excluded = ProcessNames.CoveredBy(_ignoredProcesses, app.ExeName);
+                    return new RunningAppItem
+                    {
+                        App = app,
+                        ShortTitle = Shorten(app.Display, 22),
+                        Detail = excluded ? $"{app.ExeName}（已排除）" : app.ExeName,
+                        IsExcluded = excluded,
+                    };
+                }).ToList();
+
+                var listView = new ListView
+                {
+                    MaxHeight = 300,
+                    SelectionMode = ListViewSelectionMode.None,
+                    IsItemClickEnabled = true,
+                    ItemTemplate = _runningAppItemTemplate,
+                    ItemsSource = rows,
+                };
+                listView.ItemClick += (_, args) =>
+                {
+                    if (args.ClickedItem is not RunningAppItem item)
+                    {
+                        return;
+                    }
+
+                    if (item.IsExcluded)
+                    {
+                        _host.Toast.Show($"已在排除列表中：{item.App.ExeName}");
+                        return;
+                    }
+
+                    flyout.Hide();
+                    if (TryAddIgnore(item.App.ExeName, out var message))
+                    {
+                        RenderIgnoreChips();
+                        ApplyAndSave();
+                    }
+
+                    _host.Toast.Show(message);
+                };
+
+                root.Children.Add(listView);
             }
 
-            root.Children.Add(new ScrollViewer
-            {
-                MaxHeight = 300,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = wrap,
-            });
+            flyout.Content = root;
+            flyout.ShowAt(PickRunningAppButton);
         }
-
-        flyout.Content = root;
-        flyout.ShowAt(PickRunningAppButton);
-    }
-
-    private Button BuildRunningAppChip(RunningApp app, Flyout flyout)
-    {
-        var excluded = ProcessNames.CoveredBy(_ignoredProcesses, app.ExeName);
-        var chip = new Button
+        finally
         {
-            Content = Shorten(app.Display, 16),
-            Style = (Style)Application.Current.Resources["FilterChipStyle"],
-            Margin = new Thickness(0, 0, 6, 6),
-            IsEnabled = !excluded,
-        };
-        ToolTipService.SetToolTip(chip, excluded ? $"已在排除列表中：{app.ExeName}" : $"{app.Title}\n{app.ExeName}");
-        chip.Click += (_, _) =>
-        {
-            flyout.Hide();
-            if (TryAddIgnore(app.ExeName, out var message))
-            {
-                RenderIgnoreChips();
-                ApplyAndSave();
-            }
-
-            _host.Toast.Show(message);
-        };
-        return chip;
+            _pickingRunningApp = false;
+        }
     }
 
     private static string Shorten(string text, int max)

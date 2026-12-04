@@ -55,6 +55,19 @@ public sealed partial class PinWindow : Window
     private int _hudToken;
     private int _barToken;
     private bool _closed;
+    private bool? _barBottomCentered;
+    private int _layoutWidth = -1;
+    private int _layoutHeight = -1;
+    private int _animStartX;
+    private int _animStartY;
+    private int _animStartW;
+    private int _animStartH;
+    private int _animTargetX;
+    private int _animTargetY;
+    private int _animTargetW;
+    private int _animTargetH;
+    private int _animDurationMs;
+    private long _animStartTimestamp;
     private (string Path, int Width, int Height, byte[] Pixels)? _pickCache;
 
     private static readonly SolidColorBrush NoteEdgeBrush = new(Windows.UI.Color.FromArgb(0x24, 0x6B, 0x53, 0x1F));
@@ -84,6 +97,7 @@ public sealed partial class PinWindow : Window
         {
             _closed = true;
             _pickCache = null;
+            Picture.Source = null;
             _rectTimer?.Stop();
             _hudTimer?.Stop();
             _appearGuard?.Stop();
@@ -245,12 +259,12 @@ public sealed partial class PinWindow : Window
     public bool UsesFile(string path) =>
         !string.IsNullOrEmpty(_path) && string.Equals(_path, path, StringComparison.OrdinalIgnoreCase);
 
-    public void ShowFile(string path)
+    public void ShowFile(string path, byte[]? preloadedBytes = null)
     {
         _note = false;
         _path = path;
         _pickCache = null;
-        var bytes = File.ReadAllBytes(path);
+        var bytes = preloadedBytes ?? File.ReadAllBytes(path);
         var image = new BitmapImage();
         // 先把文件字节读入内存流再解码；等待 ImageOpened / ImageFailed 再释放，避免异步解码途中流提前销毁也避免长期泄漏。
         var source = new MemoryStream(bytes);
@@ -520,7 +534,14 @@ public sealed partial class PinWindow : Window
     private void UpdateHoverBarPosition()
     {
         var pos = AppWindow.Position;
-        if (pos.Y < 50)
+        var bottomCentered = pos.Y < 50;
+        if (_barBottomCentered == bottomCentered)
+        {
+            return;
+        }
+
+        _barBottomCentered = bottomCentered;
+        if (bottomCentered)
         {
             HoverBar.VerticalAlignment = VerticalAlignment.Bottom;
             HoverBar.HorizontalAlignment = HorizontalAlignment.Center;
@@ -532,14 +553,19 @@ public sealed partial class PinWindow : Window
             HoverBar.HorizontalAlignment = HorizontalAlignment.Right;
             HoverBar.RenderTransformOrigin = new Windows.Foundation.Point(0.85, 0.2);
         }
-
-        UpdateBarLayout();
     }
 
     /// <summary>窗口尺寸很小时收敛工具条内容，避免溢出（按 DIP 比较以兼容高缩放屏）。</summary>
     private void UpdateBarLayout()
     {
         var size = AppWindow.Size;
+        if (size.Width == _layoutWidth && size.Height == _layoutHeight)
+        {
+            return;
+        }
+
+        _layoutWidth = size.Width;
+        _layoutHeight = size.Height;
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var (dipWidth, dipHeight) = ScreenUtil.ToDipSize(hwnd, size.Width, size.Height);
         var compact = dipWidth < 340;
@@ -890,7 +916,6 @@ public sealed partial class PinWindow : Window
 
         NativeMethods.GetCursorPos(out var cursor);
         AppWindow.Move(new PointInt32(_windowX + cursor.X - _originX, _windowY + cursor.Y - _originY));
-        UpdateHoverBarPosition();
     }
 
     private void OnReleased(object sender, PointerRoutedEventArgs e)
@@ -1029,48 +1054,69 @@ public sealed partial class PinWindow : Window
         AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
         _fitting = false;
         UpdateHoverBarPosition();
+        UpdateBarLayout();
     }
 
     /// <summary>以缓动曲线平滑改变窗口矩形（Apple 式缩放过渡）。</summary>
     private void AnimateRect(int x, int y, int width, int height, int milliseconds)
     {
         _rectTimer?.Stop();
-        var queue = DispatcherQueue.GetForCurrentThread();
-        if (queue is null || milliseconds <= 0)
+        if (milliseconds <= 0)
         {
             _animating = false;
             Fit(x, y, width, height);
             return;
         }
 
-        var startPos = AppWindow.Position;
-        var startSize = AppWindow.Size;
-        var clock = Stopwatch.StartNew();
-        _animating = true;
-
-        var timer = queue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(15);
-        timer.Tick += (t, _) =>
+        if (_rectTimer is null)
         {
-            var p = Math.Clamp(clock.Elapsed.TotalMilliseconds / milliseconds, 0, 1);
-            if (p >= 1)
+            var queue = DispatcherQueue.GetForCurrentThread();
+            if (queue is null)
             {
-                t.Stop();
                 _animating = false;
                 Fit(x, y, width, height);
                 return;
             }
 
-            var e = 1 - Math.Pow(1 - p, 4);
-            Fit(
-                (int)Math.Round(startPos.X + ((x - startPos.X) * e)),
-                (int)Math.Round(startPos.Y + ((y - startPos.Y) * e)),
-                (int)Math.Round(startSize.Width + ((width - startSize.Width) * e)),
-                (int)Math.Round(startSize.Height + ((height - startSize.Height) * e)));
-        };
+            _rectTimer = queue.CreateTimer();
+            _rectTimer.Interval = TimeSpan.FromMilliseconds(15);
+            _rectTimer.Tick += OnRectTimerTick;
+        }
 
-        _rectTimer = timer;
-        timer.Start();
+        var startPos = AppWindow.Position;
+        var startSize = AppWindow.Size;
+        _animStartX = startPos.X;
+        _animStartY = startPos.Y;
+        _animStartW = startSize.Width;
+        _animStartH = startSize.Height;
+        _animTargetX = x;
+        _animTargetY = y;
+        _animTargetW = width;
+        _animTargetH = height;
+        _animDurationMs = milliseconds;
+        _animStartTimestamp = Stopwatch.GetTimestamp();
+        _animating = true;
+        _rectTimer.Start();
+    }
+
+    private void OnRectTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        var elapsedMs = Stopwatch.GetElapsedTime(_animStartTimestamp).TotalMilliseconds;
+        var p = Math.Clamp(elapsedMs / _animDurationMs, 0, 1);
+        if (p >= 1)
+        {
+            sender.Stop();
+            _animating = false;
+            Fit(_animTargetX, _animTargetY, _animTargetW, _animTargetH);
+            return;
+        }
+
+        var e = 1 - Math.Pow(1 - p, 4);
+        Fit(
+            (int)Math.Round(_animStartX + ((_animTargetX - _animStartX) * e)),
+            (int)Math.Round(_animStartY + ((_animTargetY - _animStartY) * e)),
+            (int)Math.Round(_animStartW + ((_animTargetW - _animStartW) * e)),
+            (int)Math.Round(_animStartH + ((_animTargetH - _animStartH) * e)));
     }
 
     private void Copy()

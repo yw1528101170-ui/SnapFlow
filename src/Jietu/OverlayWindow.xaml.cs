@@ -93,6 +93,10 @@ public sealed partial class OverlayWindow : Window
     private readonly Border[] _swatchRings = new Border[Palette.Length];
     private readonly SolidColorBrush _glyphOffBrush = new(Color.FromArgb(242, 255, 255, 255));
     private readonly SolidColorBrush _glyphOnBrush = new(Microsoft.UI.Colors.White);
+    private readonly SolidColorBrush _mutedBrush = new(Microsoft.UI.Colors.Gray);
+    private readonly SolidColorBrush _selectionChipBrush = new(Microsoft.UI.Colors.Transparent);
+    private static readonly SolidColorBrush SwatchBorderBrush = new(Color.FromArgb(255, 190, 190, 190));
+    private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
     private RectangleGeometry? _inkClipGeometry;
     private readonly byte[] _loupePixels = new byte[LoupePixels * LoupePixels * 4];
     private WriteableBitmap? _loupeBitmap;
@@ -164,10 +168,14 @@ public sealed partial class OverlayWindow : Window
 
         _glyphOffBrush.Color = GlyphColor;
         _glyphOnBrush.Color = EmphasisColor;
+        _mutedBrush.Color = MutedColor;
+        _selectionChipBrush.Color = SelectionChipColor;
         Root.ActualThemeChanged += (_, _) =>
         {
             _glyphOffBrush.Color = GlyphColor;
             _glyphOnBrush.Color = EmphasisColor;
+            _mutedBrush.Color = MutedColor;
+            _selectionChipBrush.Color = SelectionChipColor;
             PaintTools();
             PaintSwatches();
             PaintWidths();
@@ -1670,10 +1678,10 @@ public sealed partial class OverlayWindow : Window
             var on = i == _colorIndex;
             var white = Palette[i].R > 240 && Palette[i].G > 240 && Palette[i].B > 240;
             _swatches[i].BorderThickness = new Thickness(on ? 0 : (white ? 1 : 0));
-            _swatches[i].BorderBrush = new SolidColorBrush(Color.FromArgb(255, 190, 190, 190));
+            _swatches[i].BorderBrush = SwatchBorderBrush;
             if (_swatchRings[i] is Border ring)
             {
-                ring.BorderBrush = new SolidColorBrush(on ? EmphasisColor : Microsoft.UI.Colors.Transparent);
+                ring.BorderBrush = on ? _glyphOnBrush : TransparentBrush;
             }
         }
     }

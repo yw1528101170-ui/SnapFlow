@@ -103,7 +103,7 @@
 # 编译主程序（Release x64）
 dotnet build src/Jietu/Jietu.csproj -c Release --nologo
 
-# 运行单元测试（288 项）
+# 运行单元测试（291 项）
 dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release --nologo
 
 # 运行 Markdown 宿主页无头冒烟检查（14 项）

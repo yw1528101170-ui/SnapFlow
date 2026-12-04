@@ -4,6 +4,7 @@ let outlineTimer = null;
 let headingCache = [];
 let rowCache = [];
 let activeHeading = -1;
+let lastOutlineSignature = "";
 let smoothScrollUntil = 0;
 const collapsedIndices = new Set();
 const collapsedKeys = new Set();
@@ -84,7 +85,21 @@ export function buildOutline() {
     return;
   }
 
-  headingCache = collectHeadings();
+  const nextHeadings = collectHeadings();
+  const nextLevels = nextHeadings.map((n) => Math.min(6, Math.max(1, Number((n.tagName || "H1").slice(1)) || 1)));
+  const nextLabels = nextHeadings.map((n) => headingLabel(n) || "（空标题）");
+  const nextSignature = nextHeadings.length === 0
+    ? "__empty__"
+    : nextHeadings.map((_, idx) => `${nextLevels[idx]}:${nextLabels[idx]}`).join("\n");
+
+  if (nextSignature === lastOutlineSignature && list.childElementCount > 0) {
+    headingCache = nextHeadings;
+    syncActiveHeading(true);
+    return;
+  }
+
+  lastOutlineSignature = nextSignature;
+  headingCache = nextHeadings;
   rowCache = [];
   collapsedIndices.clear();
   list.textContent = "";
@@ -101,13 +116,13 @@ export function buildOutline() {
     return;
   }
 
-  const levels = headingCache.map((n) => Number((n.tagName || "H1").slice(1)) || 1);
+  const levels = nextLevels;
   const seenCounts = new Map();
 
   for (let i = 0; i < headingCache.length; i++) {
-    const level = Math.min(6, Math.max(1, levels[i]));
+    const level = levels[i];
     const hasChildren = i + 1 < levels.length && levels[i + 1] > level;
-    const label = headingLabel(headingCache[i]) || "（空标题）";
+    const label = nextLabels[i];
     const baseKey = `${level}:${label}`;
     const occ = seenCounts.get(baseKey) || 0;
     seenCounts.set(baseKey, occ + 1);

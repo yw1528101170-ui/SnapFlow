@@ -170,11 +170,15 @@ public static class BrowserIntegration
         return new string(chars);
     }
 
+    private static readonly Lazy<string?> CachedExtensionFolder = new(FindExtensionFolderCore);
+
     /// <summary>
     /// 定位扩展文件夹：安装目录或开发仓库根下的 ext/snapflow-vault。
     /// 从 exe 所在目录逐级向上找，两种布局都能覆盖；找不到返回 null。
     /// </summary>
-    public static string? FindExtensionFolder()
+    public static string? FindExtensionFolder() => CachedExtensionFolder.Value;
+
+    private static string? FindExtensionFolderCore()
     {
         for (var dir = new DirectoryInfo(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)); dir != null; dir = dir.Parent)
         {

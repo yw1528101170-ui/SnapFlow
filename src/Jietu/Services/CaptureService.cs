@@ -499,6 +499,7 @@ internal static class CaptureService
 
             var pixels = new byte[monitor.Width * monitor.Height * 4];
             dib.CopyTo(pixels);
+            ImageBytes.FillAlpha(pixels);
             var bitmap = ImageBytes.FromBgra(pixels, monitor.Width, monitor.Height);
             return new CapturedFrame(bitmap, pixels);
         }
@@ -524,24 +525,25 @@ internal static class CaptureService
         try
         {
             using var dib = DibSection.TryCreate(width, height, screen);
-            if (dib == null || !dib.BitBltFrom(screen, x, y, NativeMethods.SrcCopy | NativeMethods.CaptureBlt))
-            {
-                return null;
-            }
-
-            var pixels = new byte[width * height * 4];
-            dib.CopyTo(pixels);
-            for (var i = 3; i < pixels.Length; i += 4)
-            {
-                pixels[i] = 255;
-            }
-
-            return pixels;
+            return CopyRectWith(screen, dib, x, y, width, height);
         }
         finally
         {
             NativeMethods.ReleaseDC(IntPtr.Zero, screen);
         }
+    }
+
+    internal static byte[]? CopyRectWith(IntPtr screen, DibSection? dib, int x, int y, int width, int height)
+    {
+        if (dib == null || !dib.BitBltFrom(screen, x, y, NativeMethods.SrcCopy | NativeMethods.CaptureBlt))
+        {
+            return null;
+        }
+
+        var pixels = new byte[width * height * 4];
+        dib.CopyTo(pixels);
+        ImageBytes.FillAlpha(pixels);
+        return pixels;
     }
 
     private static CapturedFrame? CaptureWithDxgi(DisplayMonitor monitor)
@@ -1177,11 +1179,21 @@ internal static class CaptureService
         }
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(IntPtr Method, Type Type), Delegate> ComDelegateCache = new();
+
     private static T Fn<T>(IntPtr self, int slot) where T : Delegate
     {
         var table = Marshal.ReadIntPtr(self);
         var method = Marshal.ReadIntPtr(table, slot * IntPtr.Size);
-        return Marshal.GetDelegateForFunctionPointer<T>(method);
+        var type = typeof(T);
+        if (ComDelegateCache.TryGetValue((method, type), out var cached))
+        {
+            return (T)cached;
+        }
+
+        var created = Marshal.GetDelegateForFunctionPointer<T>(method);
+        ComDelegateCache.TryAdd((method, type), created);
+        return created;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]

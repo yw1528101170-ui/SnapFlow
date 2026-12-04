@@ -64,6 +64,24 @@ public sealed class HashingTests
         Assert.NotEqual(Hashing.OfRich("hi", null, null), Hashing.OfRich("hi", html, null));
         Assert.Equal(Hashing.OfRich("hi", html, null), Hashing.OfRich("hi", html, null));
     }
+
+    [Fact]
+    public void OfRich_MatchesCanonicalConcatenatedHashLayout()
+    {
+        const string text = "你好 SnapFlow";
+        var html = Encoding.UTF8.GetBytes("<b>你好</b>");
+        var rtf = Encoding.ASCII.GetBytes(@"{\rtf1\ansi hi}");
+
+        var textBytes = Encoding.UTF8.GetBytes(text);
+        var expected = new byte[4 + textBytes.Length + 4 + html.Length + rtf.Length];
+        BitConverter.TryWriteBytes(expected.AsSpan(0), textBytes.Length);
+        textBytes.CopyTo(expected.AsSpan(4));
+        BitConverter.TryWriteBytes(expected.AsSpan(4 + textBytes.Length), html.Length);
+        html.CopyTo(expected.AsSpan(8 + textBytes.Length));
+        rtf.CopyTo(expected.AsSpan(8 + textBytes.Length + html.Length));
+
+        Assert.Equal(Hashing.OfBytes(expected), Hashing.OfRich(text, html, rtf));
+    }
 }
 
 public sealed class DibImageTests

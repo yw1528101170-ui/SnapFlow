@@ -93,10 +93,18 @@ function blockContainerFor(textNode, root) {
 }
 
 function locateNodeOffset(segments, globalOffset) {
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
+  let lo = 0;
+  let hi = segments.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const seg = segments[mid];
     if (globalOffset <= seg.end) {
-      return { node: seg.node, offset: Math.max(0, globalOffset - seg.start) };
+      if (mid === 0 || globalOffset > segments[mid - 1].end) {
+        return { node: seg.node, offset: Math.max(0, globalOffset - seg.start) };
+      }
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
     }
   }
   const last = segments[segments.length - 1];
@@ -130,12 +138,16 @@ function computeMatches(query, shouldPaint = true) {
   const MAX_MATCHES = 1000;
 
   if (nodes.length > 0 && typeof document.createRange === "function") {
-    // 按块级容器分组：单节点块直接匹配，跨行内标签（如 <b>a</b>b）的同块文本拼接后再映射 Range
+    // 按块级容器分组：先只求一次每个节点的所属容器，再按组匹配
+    const containers = new Array(nodes.length);
+    for (let i = 0; i < nodes.length; i++) {
+      containers[i] = blockContainerFor(nodes[i], root);
+    }
     let groupStart = 0;
     while (groupStart < nodes.length && !searchState.truncated) {
-      const container = blockContainerFor(nodes[groupStart], root);
+      const container = containers[groupStart];
       let groupEnd = groupStart + 1;
-      while (groupEnd < nodes.length && blockContainerFor(nodes[groupEnd], root) === container) {
+      while (groupEnd < nodes.length && containers[groupEnd] === container) {
         groupEnd++;
       }
 
@@ -274,7 +286,33 @@ function updateCounterLabel(status) {
   label.textContent = `${idx} / ${total}${searchState.truncated ? "+" : ""}`;
 }
 
+let searchRefreshTimer = null;
+
+export function scheduleSearchRefresh() {
+  const bar = findBar();
+  if (!bar || !bar.classList.contains("sf-open")) {
+    return;
+  }
+  const root = searchRoot();
+  const textLen = root ? (root.textContent || root.innerText || "").length : 0;
+  if (textLen <= 8000) {
+    refreshSearch();
+    return;
+  }
+  if (searchRefreshTimer) {
+    clearTimeout(searchRefreshTimer);
+  }
+  searchRefreshTimer = setTimeout(() => {
+    searchRefreshTimer = null;
+    refreshSearch();
+  }, 80);
+}
+
 export function refreshSearch() {
+  if (searchRefreshTimer) {
+    clearTimeout(searchRefreshTimer);
+    searchRefreshTimer = null;
+  }
   const bar = findBar();
   if (!bar || !bar.classList.contains("sf-open")) {
     return;
@@ -565,7 +603,7 @@ function toggleOption(key, btnId) {
 export function initSearchEvents() {
   const input = document.getElementById("sfFindInput");
   if (input) {
-    input.addEventListener("input", refreshSearch);
+    input.addEventListener("input", scheduleSearchRefresh);
     input.addEventListener("keydown", (e) => {
       if (isComposing(e)) {
         return;

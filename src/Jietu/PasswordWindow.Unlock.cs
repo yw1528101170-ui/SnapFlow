@@ -460,7 +460,7 @@ public sealed partial class PasswordWindow
                 return;
             }
 
-            var outcome = _vault.TryUnlockWithKey(result.Key!);
+            var outcome = await _vault.TryUnlockWithKeyAsync(result.Key!);
             if (!outcome.Ok)
             {
                 // 失败文案统一由会话给出（认证失败给三层提示，阻断给卡片）。

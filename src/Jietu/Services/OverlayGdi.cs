@@ -191,10 +191,10 @@ internal static class OverlayGdi
             return;
         }
 
-        if (GdipCreateSolidFill(argb, out var brush) == 0)
+        var brush = AcquireSolidBrush(argb);
+        if (brush != IntPtr.Zero)
         {
             GdipFillPath(g, brush, path);
-            GdipDeleteBrush(brush);
         }
     }
 
@@ -241,30 +241,24 @@ internal static class OverlayGdi
             return;
         }
 
-        if (GdipCreatePen1(argb, width, UnitPixel, out var pen) == 0)
+        var pen = AcquirePen(argb, width, round);
+        if (pen != IntPtr.Zero)
         {
-            if (round)
-            {
-                GdipSetPenLineCap197819(pen, LineCapRound, LineCapRound, 0);
-                GdipSetPenLineJoin(pen, LineJoinRound);
-            }
-
             GdipDrawPath(g, pen, path);
-            GdipDeletePen(pen);
         }
     }
 
     internal static void DrawLine(IntPtr g, float x1, float y1, float x2, float y2, uint argb, float width, bool round = true)
     {
-        if (GdipCreatePen1(argb, width, UnitPixel, out var pen) == 0)
+        if (argb >> 24 == 0)
         {
-            if (round)
-            {
-                GdipSetPenLineCap197819(pen, LineCapRound, LineCapRound, 0);
-            }
+            return;
+        }
 
+        var pen = AcquirePen(argb, width, round);
+        if (pen != IntPtr.Zero)
+        {
             GdipDrawLine(g, pen, x1, y1, x2, y2);
-            GdipDeletePen(pen);
         }
     }
 
@@ -290,15 +284,15 @@ internal static class OverlayGdi
     internal static void DrawArc(IntPtr g, float cx, float cy, float radius, float startDeg, float sweepDeg,
         uint argb, float width, bool round = true)
     {
-        if (GdipCreatePen1(argb, width, UnitPixel, out var pen) == 0)
+        if (argb >> 24 == 0)
         {
-            if (round)
-            {
-                GdipSetPenLineCap197819(pen, LineCapRound, LineCapRound, 0);
-            }
+            return;
+        }
 
+        var pen = AcquirePen(argb, width, round);
+        if (pen != IntPtr.Zero)
+        {
             GdipDrawArc(g, pen, cx - radius, cy - radius, radius * 2f, radius * 2f, startDeg, sweepDeg);
-            GdipDeletePen(pen);
         }
     }
 
@@ -337,10 +331,10 @@ internal static class OverlayGdi
         }
 
         var rect = new RectF(x, y, w, h);
-        if (GdipCreateSolidFill(argb, out var brush) == 0)
+        var brush = AcquireSolidBrush(argb);
+        if (brush != IntPtr.Zero)
         {
             GdipDrawString(g, text, text.Length, font, ref rect, FormatFor(align), brush);
-            GdipDeleteBrush(brush);
         }
     }
 
@@ -439,6 +433,118 @@ internal static class OverlayGdi
     private static readonly Dictionary<string, IntPtr> FamilyCache = [];
     private static readonly Dictionary<string, IntPtr> FontCache = [];
 
+    private sealed class ScratchGdiResources
+    {
+        public IntPtr SolidBrush;
+        public uint SolidColor;
+        public IntPtr FlatPen;
+        public uint FlatPenColor;
+        public float FlatPenWidth;
+        public IntPtr RoundPen;
+        public uint RoundPenColor;
+        public float RoundPenWidth;
+
+        public void Release()
+        {
+            if (SolidBrush != IntPtr.Zero)
+            {
+                GdipDeleteBrush(SolidBrush);
+                SolidBrush = IntPtr.Zero;
+            }
+            if (FlatPen != IntPtr.Zero)
+            {
+                GdipDeletePen(FlatPen);
+                FlatPen = IntPtr.Zero;
+            }
+            if (RoundPen != IntPtr.Zero)
+            {
+                GdipDeletePen(RoundPen);
+                RoundPen = IntPtr.Zero;
+            }
+        }
+    }
+
+    private static readonly ThreadLocal<ScratchGdiResources> ScratchResources = new(static () => new ScratchGdiResources(), trackAllValues: true);
+
+    private static IntPtr AcquireSolidBrush(uint argb)
+    {
+        var res = ScratchResources.Value!;
+        if (res.SolidBrush == IntPtr.Zero)
+        {
+            if (GdipCreateSolidFill(argb, out var created) != 0)
+            {
+                return IntPtr.Zero;
+            }
+            res.SolidBrush = created;
+            res.SolidColor = argb;
+            return created;
+        }
+
+        if (res.SolidColor != argb)
+        {
+            GdipSetSolidFillColor(res.SolidBrush, argb);
+            res.SolidColor = argb;
+        }
+        return res.SolidBrush;
+    }
+
+    private static IntPtr AcquirePen(uint argb, float width, bool round)
+    {
+        var res = ScratchResources.Value!;
+        if (round)
+        {
+            if (res.RoundPen == IntPtr.Zero)
+            {
+                if (GdipCreatePen1(argb, width, UnitPixel, out var created) != 0)
+                {
+                    return IntPtr.Zero;
+                }
+                GdipSetPenLineCap197819(created, LineCapRound, LineCapRound, 0);
+                GdipSetPenLineJoin(created, LineJoinRound);
+                res.RoundPen = created;
+                res.RoundPenColor = argb;
+                res.RoundPenWidth = width;
+                return created;
+            }
+
+            if (res.RoundPenColor != argb)
+            {
+                GdipSetPenColor(res.RoundPen, argb);
+                res.RoundPenColor = argb;
+            }
+            if (res.RoundPenWidth != width)
+            {
+                GdipSetPenWidth(res.RoundPen, width);
+                res.RoundPenWidth = width;
+            }
+            return res.RoundPen;
+        }
+
+        if (res.FlatPen == IntPtr.Zero)
+        {
+            if (GdipCreatePen1(argb, width, UnitPixel, out var created) != 0)
+            {
+                return IntPtr.Zero;
+            }
+            res.FlatPen = created;
+            res.FlatPenColor = argb;
+            res.FlatPenWidth = width;
+            return created;
+        }
+
+        if (res.FlatPenColor != argb)
+        {
+            GdipSetPenColor(res.FlatPen, argb);
+            res.FlatPenColor = argb;
+        }
+        if (res.FlatPenWidth != width)
+        {
+            GdipSetPenWidth(res.FlatPen, width);
+            res.FlatPenWidth = width;
+        }
+        return res.FlatPen;
+    }
+
     /// <summary>字体与格式缓存访问闸：OSD 渲染线程、托盘菜单与 Toast（UI 线程）都会访问。</summary>
     private static readonly object FontGate = new();
     private static int _gdiplusRefCount;
@@ -506,6 +612,11 @@ internal static class OverlayGdi
                     GdipDeleteStringFormat(FormatCache[i]);
                     FormatCache[i] = IntPtr.Zero;
                 }
+            }
+
+            foreach (var scratch in ScratchResources.Values)
+            {
+                scratch.Release();
             }
 
             if (_gdiplusToken != 0)
@@ -757,6 +868,9 @@ internal static class OverlayGdi
     internal static extern int GdipCreateSolidFill(uint argb, out IntPtr brush);
 
     [DllImport("gdiplus.dll")]
+    internal static extern int GdipSetSolidFillColor(IntPtr brush, uint argb);
+
+    [DllImport("gdiplus.dll")]
     internal static extern int GdipCreateLineBrush(ref PointF point1, ref PointF point2, uint color1, uint color2, int wrapMode, out IntPtr brush);
 
     [DllImport("gdiplus.dll")]
@@ -764,6 +878,12 @@ internal static class OverlayGdi
 
     [DllImport("gdiplus.dll")]
     internal static extern int GdipCreatePen1(uint argb, float width, int unit, out IntPtr pen);
+
+    [DllImport("gdiplus.dll")]
+    internal static extern int GdipSetPenColor(IntPtr pen, uint argb);
+
+    [DllImport("gdiplus.dll")]
+    internal static extern int GdipSetPenWidth(IntPtr pen, float width);
 
     [DllImport("gdiplus.dll")]
     internal static extern int GdipDeletePen(IntPtr pen);

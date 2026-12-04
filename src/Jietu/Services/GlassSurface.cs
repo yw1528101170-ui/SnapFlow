@@ -68,10 +68,6 @@ internal static class GlassSurface
             }
 
             Buffer.BlockCopy(src, 0, scratch, 0, Math.Min(src.Length, need));
-            for (int i = 3; i < need; i += 4)
-            {
-                scratch[i] = 255;
-            }
 
             blur = scratch;
             bw = sw;
@@ -159,14 +155,14 @@ internal static class GlassSurface
                 if (t > 0.05f)
                 {
                     float k = t * 0.65f;
-                    SampleBilinear(blur, bw, bh,
+                    float rRed = SampleBilinearChannel(blur, bw, bh,
                         (card.X + (fx - nx * shift * 0.86f) * scaleToSrc) * invDs,
                         (card.Y + (fy - ny * shift * 0.86f) * scaleToSrc) * invDs,
-                        out float rRed, out _, out _);
-                    SampleBilinear(blur, bw, bh,
+                        2);
+                    float bBlue = SampleBilinearChannel(blur, bw, bh,
                         (card.X + (fx - nx * shift * 1.16f) * scaleToSrc) * invDs,
                         (card.Y + (fy - ny * shift * 1.16f) * scaleToSrc) * invDs,
-                        out _, out _, out float bBlue);
+                        0);
                     r += (rRed - r) * k;
                     b += (bBlue - b) * k;
                 }
@@ -375,6 +371,25 @@ internal static class GlassSurface
         b = Mix(src[i00 + 0], src[i10 + 0], src[i01 + 0], src[i11 + 0], tx, ty);
     }
 
+    private static float SampleBilinearChannel(byte[] src, int sw, int sh, float x, float y, int ch)
+    {
+        x = Math.Clamp(x, 0f, sw - 1.001f);
+        y = Math.Clamp(y, 0f, sh - 1.001f);
+
+        int x0 = (int)x;
+        int y0 = (int)y;
+        int x1 = Math.Min(x0 + 1, sw - 1);
+        int y1 = Math.Min(y0 + 1, sh - 1);
+        float tx = x - x0;
+        float ty = y - y0;
+
+        int i00 = (y0 * sw + x0) * 4 + ch;
+        int i10 = (y0 * sw + x1) * 4 + ch;
+        int i01 = (y1 * sw + x0) * 4 + ch;
+        int i11 = (y1 * sw + x1) * 4 + ch;
+        return Mix(src[i00], src[i10], src[i01], src[i11], tx, ty);
+    }
+
     private static float Mix(byte a, byte b, byte c, byte d, float tx, float ty)
     {
         float top = a + (b - a) * tx;
@@ -382,12 +397,13 @@ internal static class GlassSurface
         return top + (bottom - top) * ty;
     }
 
-    /// <summary>滑动窗口盒式模糊，三通道融合、O(像素)。scratch 复用一份线程内缓冲，一次合成要调四次，不能每次都 new。</summary>
+    /// <summary>滑动窗口盒式模糊，三通道融合、O(像素)。垂直通道转置为行序扫描以提升 L1/L2 缓存命中。</summary>
     private static void BoxBlur(byte[] buf, int w, int h, int radius, bool horizontal)
     {
         int len = w * h * 4;
         var scratch = BlurScratch(len);
         int window = radius * 2 + 1;
+        ulong recip = ((1UL << 24) + (uint)window - 1) / (uint)window;
 
         if (horizontal)
         {
@@ -408,9 +424,9 @@ internal static class GlassSurface
                 for (int x = 0; x < w; x++)
                 {
                     int dst = row + x * 4;
-                    scratch[dst] = (byte)(sumB / window);
-                    scratch[dst + 1] = (byte)(sumG / window);
-                    scratch[dst + 2] = (byte)(sumR / window);
+                    scratch[dst] = (byte)(((uint)sumB * recip) >> 24);
+                    scratch[dst + 1] = (byte)(((uint)sumG * recip) >> 24);
+                    scratch[dst + 2] = (byte)(((uint)sumR * recip) >> 24);
 
                     int addO = row + Math.Clamp(x + radius + 1, 0, w - 1) * 4;
                     int subO = row + Math.Clamp(x - radius, 0, w - 1) * 4;
@@ -422,31 +438,39 @@ internal static class GlassSurface
         }
         else
         {
-            for (int x = 0; x < w; x++)
+            var colSums = ColSumScratch(w * 3);
+            int colLen = w * 3;
+            Array.Clear(colSums, 0, colLen);
+
+            for (int i = -radius; i <= radius; i++)
             {
-                int sumB = 0;
-                int sumG = 0;
-                int sumR = 0;
-                for (int i = -radius; i <= radius; i++)
+                int srcRow = Math.Clamp(i, 0, h - 1) * w * 4;
+                for (int x = 0, c = 0; x < w; x++, c += 3)
                 {
-                    int o = (Math.Clamp(i, 0, h - 1) * w + x) * 4;
-                    sumB += buf[o];
-                    sumG += buf[o + 1];
-                    sumR += buf[o + 2];
+                    int o = srcRow + x * 4;
+                    colSums[c] += buf[o];
+                    colSums[c + 1] += buf[o + 1];
+                    colSums[c + 2] += buf[o + 2];
                 }
+            }
 
-                for (int y = 0; y < h; y++)
+            for (int y = 0; y < h; y++)
+            {
+                int dstRow = y * w * 4;
+                int addRow = Math.Clamp(y + radius + 1, 0, h - 1) * w * 4;
+                int subRow = Math.Clamp(y - radius, 0, h - 1) * w * 4;
+                for (int x = 0, c = 0; x < w; x++, c += 3)
                 {
-                    int dst = (y * w + x) * 4;
-                    scratch[dst] = (byte)(sumB / window);
-                    scratch[dst + 1] = (byte)(sumG / window);
-                    scratch[dst + 2] = (byte)(sumR / window);
+                    int dst = dstRow + x * 4;
+                    scratch[dst] = (byte)(((uint)colSums[c] * recip) >> 24);
+                    scratch[dst + 1] = (byte)(((uint)colSums[c + 1] * recip) >> 24);
+                    scratch[dst + 2] = (byte)(((uint)colSums[c + 2] * recip) >> 24);
 
-                    int addO = (Math.Clamp(y + radius + 1, 0, h - 1) * w + x) * 4;
-                    int subO = (Math.Clamp(y - radius, 0, h - 1) * w + x) * 4;
-                    sumB += buf[addO] - buf[subO];
-                    sumG += buf[addO + 1] - buf[subO + 1];
-                    sumR += buf[addO + 2] - buf[subO + 2];
+                    int addO = addRow + x * 4;
+                    int subO = subRow + x * 4;
+                    colSums[c] += buf[addO] - buf[subO];
+                    colSums[c + 1] += buf[addO + 1] - buf[subO + 1];
+                    colSums[c + 2] += buf[addO + 2] - buf[subO + 2];
                 }
             }
         }
@@ -498,6 +522,9 @@ internal static class GlassSurface
     [ThreadStatic]
     private static byte[]? _blurScratch;
 
+    [ThreadStatic]
+    private static int[]? _colSumScratch;
+
     /// <summary>BoxBlur 的工作缓冲，按线程复用（合成只在各自渲染线程上跑）。</summary>
     private static byte[] BlurScratch(int minLength)
     {
@@ -507,6 +534,16 @@ internal static class GlassSurface
         }
 
         return _blurScratch;
+    }
+
+    private static int[] ColSumScratch(int minLength)
+    {
+        if (_colSumScratch is null || _colSumScratch.Length < minLength)
+        {
+            _colSumScratch = new int[minLength];
+        }
+
+        return _colSumScratch;
     }
 
     /// <summary>把一块 BGRA 像素搬进分层画布的位图（供后续当 GDI+ 图像绘制）。</summary>

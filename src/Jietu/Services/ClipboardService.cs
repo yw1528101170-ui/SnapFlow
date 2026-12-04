@@ -620,9 +620,15 @@ internal sealed class ClipboardService : IDisposable
     private string? ReadText()
     {
         // 读取上限放宽到 2MB：CopyLimited 超限即返回 null，若按 64KB 级上限读取，
-        // 超长文本会被整条丢弃而不是截断入库。TextClip 仍会把入库文本截到 TextCap。
+        // 超长文本会被整条丢弃而不是截断入库。解码前先按 TextCap+1 截齐 UTF-16 字节，避免无谓解码整段 2MB 文本。
         var raw = CopyLimited(NativeMethods.CfUnicodeText, 2 * 1024 * 1024);
-        return raw == null ? null : Encoding.Unicode.GetString(raw).TrimEnd('\0');
+        if (raw == null)
+        {
+            return null;
+        }
+
+        var sliceBytes = Math.Min(raw.Length, (TextCap + 1) * 2) & ~1;
+        return Encoding.Unicode.GetString(raw, 0, sliceBytes).TrimEnd('\0');
     }
 
     private static byte[]? CopyLimited(uint format, int maxBytes)
@@ -1015,21 +1021,38 @@ internal static class Hashing
 
     public static string OfRich(string text, byte[]? html, byte[]? rtf)
     {
-        var textBytes = Encoding.UTF8.GetBytes(text);
-        var buffer = new byte[textBytes.Length + (html?.Length ?? 0) + (rtf?.Length ?? 0) + 8];
-        BitConverter.TryWriteBytes(buffer.AsSpan(0), textBytes.Length);
-        textBytes.CopyTo(buffer.AsSpan(4));
-        var offset = 4 + textBytes.Length;
-        BitConverter.TryWriteBytes(buffer.AsSpan(offset), html?.Length ?? 0);
-        offset += 4;
-        if (html != null)
+        var maxTextBytes = Encoding.UTF8.GetMaxByteCount(text.Length);
+        var rented = System.Buffers.ArrayPool<byte>.Shared.Rent(maxTextBytes);
+        try
         {
-            html.CopyTo(buffer.AsSpan(offset));
-            offset += html.Length;
-        }
+            var textLen = Encoding.UTF8.GetBytes(text, rented);
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            Span<byte> lenPrefix = stackalloc byte[4];
 
-        rtf?.CopyTo(buffer.AsSpan(offset));
-        return OfBytes(buffer);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lenPrefix, textLen);
+            hasher.AppendData(lenPrefix);
+            hasher.AppendData(rented.AsSpan(0, textLen));
+
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(lenPrefix, html?.Length ?? 0);
+            hasher.AppendData(lenPrefix);
+            if (html != null)
+            {
+                hasher.AppendData(html);
+            }
+
+            if (rtf != null)
+            {
+                hasher.AppendData(rtf);
+            }
+
+            Span<byte> hash = stackalloc byte[32];
+            hasher.GetHashAndReset(hash);
+            return Convert.ToHexString(hash);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 }
 

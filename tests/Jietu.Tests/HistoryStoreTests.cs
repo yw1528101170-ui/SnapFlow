@@ -114,4 +114,20 @@ public sealed class HistoryStoreTests : IDisposable
         Assert.Equal(html, rich.Html);
         Assert.Equal(rtf, rich.Rtf);
     }
+
+    [Fact]
+    public void TryAddWithPath_LatestDuplicateImage_ReturnsExistingImagePath()
+    {
+        var imagePath = Path.Combine(_dir, "images", "shot1.png");
+        File.WriteAllBytes(imagePath, [1, 2, 3]);
+        var hash = Hashing.OfBytes([1, 2, 3]);
+
+        var first = _store.TryAddWithPath(ClipKind.Image, null, imagePath, hash, ClipSource.Screenshot, out var path1);
+        Assert.NotNull(first);
+        Assert.Null(path1);
+
+        var dup = _store.TryAddWithPath(ClipKind.Image, null, null, hash, ClipSource.Screenshot, out var path2);
+        Assert.Null(dup);
+        Assert.Equal(imagePath, path2);
+    }
 }

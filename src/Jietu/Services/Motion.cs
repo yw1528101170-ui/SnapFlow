@@ -53,11 +53,13 @@ internal static class Motion
         Run(target, "Opacity", from, to, milliseconds, easing ?? Ease, delay, completed);
     }
 
-    /// <summary>把透明度立刻钉到某个值，同时覆盖可能仍在保持的旧动画（列表回收时重置状态用）。</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIElement, Dictionary<string, Storyboard>> ActiveBoards = new();
+
+    /// <summary>把透明度立刻钉到某个值，同时停掉可能仍在保持的旧动画（列表回收时重置状态用）。</summary>
     public static void Snap(UIElement target, double opacity)
     {
+        StopActive(target, "Opacity");
         target.Opacity = opacity;
-        Run(target, "Opacity", opacity, opacity, 1, Ease, 0);
     }
 
     /// <summary>纵向位移过渡（像素）。</summary>
@@ -100,9 +102,19 @@ internal static class Motion
         MoveY(container, transform, 6, 0, 300, Ease, delay);
     }
 
+    private static void StopActive(UIElement target, string path)
+    {
+        if (ActiveBoards.TryGetValue(target, out var map) && map.Remove(path, out var oldBoard))
+        {
+            oldBoard.Stop();
+        }
+    }
+
     private static void Run(UIElement target, string path, double from, double to, int milliseconds,
         EasingFunctionBase easing, int delay, Action? completed = null)
     {
+        StopActive(target, path);
+
         var animation = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.HoldEnd };
         animation.KeyFrames.Add(new LinearDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = from });
         if (delay > 0)
@@ -126,10 +138,18 @@ internal static class Motion
 
         var storyboard = new Storyboard();
         storyboard.Children.Add(animation);
-        if (completed != null)
+        var map = ActiveBoards.GetOrCreateValue(target);
+        map[path] = storyboard;
+        storyboard.Completed += (_, _) =>
         {
-            storyboard.Completed += (_, _) => completed();
-        }
+            if (ActiveBoards.TryGetValue(target, out var cur)
+                && cur.TryGetValue(path, out var board)
+                && ReferenceEquals(board, storyboard))
+            {
+                cur.Remove(path);
+            }
+            completed?.Invoke();
+        };
 
         storyboard.Begin();
     }

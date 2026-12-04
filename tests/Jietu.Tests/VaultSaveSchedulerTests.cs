@@ -201,6 +201,23 @@ public sealed class VaultSaveSchedulerTests
         Assert.Single(clone.Entries);
     }
 
+    [Fact]
+    public async Task HasUnsavedChanges_TracksDirtyAndFlushState()
+    {
+        using var scheduler = new VaultSaveScheduler(
+            ui: null,
+            captureOnUi: () => Snapshot(),
+            persist: (_, _) => Task.CompletedTask,
+            debounceMs: 5000);
+
+        Assert.False(scheduler.HasUnsavedChanges);
+        scheduler.Request();
+        Assert.True(scheduler.HasUnsavedChanges);
+
+        Assert.True(await scheduler.FlushAsync());
+        Assert.False(scheduler.HasUnsavedChanges);
+    }
+
     private static void InterlockedMax(ref int target, int value)
     {
         int current;

@@ -44,7 +44,7 @@ public static class VaultOpenPipeline
         }
 
         // V2：Read 已经过完步骤 2～7，这里只做最后一道"字段齐不齐"的自检。
-        if (read.Body == null || read.Header.Version != VaultFormat.CurrentFormatVersion)
+        if (!read.HasBody || read.Header.Version != VaultFormat.CurrentFormatVersion)
         {
             return VaultOpenResult.Fail(VaultOpenStatus.StructureInvalid, "已分类为 v2 但缺少头/体");
         }
@@ -79,6 +79,6 @@ public static class VaultOpenPipeline
             return early;
         }
 
-        return VaultCrypto.Open(read.Header, key, read.Body!);
+        return VaultCrypto.Open(read.Header, key, read.BodySpan);
     }
 }

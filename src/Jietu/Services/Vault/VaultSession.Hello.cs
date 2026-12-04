@@ -59,7 +59,7 @@ public sealed partial class VaultSession
     /// 用 Hello 解出的密钥直接解锁（跳过 Argon2）。
     /// 成功时接管 <paramref name="key"/> 的所有权；失败时由本方法清零，调用方不要再碰它。
     /// </summary>
-    public VaultUnlockOutcome TryUnlockWithKey(VaultKey key)
+    public async Task<VaultUnlockOutcome> TryUnlockWithKeyAsync(VaultKey key)
     {
         ArgumentNullException.ThrowIfNull(key);
 
@@ -71,13 +71,13 @@ public sealed partial class VaultSession
 
         try
         {
-            var read = VaultStore.Read(_vaultPath);
+            var read = await Task.Run(() => VaultStore.Read(_vaultPath));
             if (ApplyClassification(read, createCorruptBackup: true) is { } blocked)
             {
                 return blocked;
             }
 
-            var opened = VaultOpenPipeline.OpenWithKey(read, key);
+            var opened = await Task.Run(() => VaultOpenPipeline.OpenWithKey(read, key));
             if (!opened.Ok)
             {
                 return MapFailure(opened);

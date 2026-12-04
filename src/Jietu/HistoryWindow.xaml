@@ -122,40 +122,15 @@
                 </Border>
                 <Grid ColumnDefinitions="*,*,*,*,*" Margin="3,0">
                     <Button x:Name="FilterAllButton" Style="{StaticResource AppSegmentStyle}"
-                            Click="OnFilterClick" Tag="All" CornerRadius="{StaticResource RadiusButton}">
-                        <TextBlock Text="全部" FontSize="12"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="{Binding Foreground, ElementName=FilterAllButton}"
-                                   FontWeight="{Binding FontWeight, ElementName=FilterAllButton}"/>
-                    </Button>
+                            Click="OnFilterClick" Tag="All" CornerRadius="{StaticResource RadiusButton}" Content="全部"/>
                     <Button x:Name="FilterTextButton" Grid.Column="1" Style="{StaticResource AppSegmentStyle}"
-                            Click="OnFilterClick" Tag="Text" CornerRadius="{StaticResource RadiusButton}">
-                        <TextBlock Text="文本" FontSize="12"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="{Binding Foreground, ElementName=FilterTextButton}"
-                                   FontWeight="{Binding FontWeight, ElementName=FilterTextButton}"/>
-                    </Button>
+                            Click="OnFilterClick" Tag="Text" CornerRadius="{StaticResource RadiusButton}" Content="文本"/>
                     <Button x:Name="FilterImageButton" Grid.Column="2" Style="{StaticResource AppSegmentStyle}"
-                            Click="OnFilterClick" Tag="Image" CornerRadius="{StaticResource RadiusButton}">
-                        <TextBlock Text="图片" FontSize="12"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="{Binding Foreground, ElementName=FilterImageButton}"
-                                   FontWeight="{Binding FontWeight, ElementName=FilterImageButton}"/>
-                    </Button>
+                            Click="OnFilterClick" Tag="Image" CornerRadius="{StaticResource RadiusButton}" Content="图片"/>
                     <Button x:Name="FilterShotButton" Grid.Column="3" Style="{StaticResource AppSegmentStyle}"
-                            Click="OnFilterClick" Tag="Shot" CornerRadius="{StaticResource RadiusButton}">
-                        <TextBlock Text="截图" FontSize="12"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="{Binding Foreground, ElementName=FilterShotButton}"
-                                   FontWeight="{Binding FontWeight, ElementName=FilterShotButton}"/>
-                    </Button>
+                            Click="OnFilterClick" Tag="Shot" CornerRadius="{StaticResource RadiusButton}" Content="截图"/>
                     <Button x:Name="FilterPinnedButton" Grid.Column="4" Style="{StaticResource AppSegmentStyle}"
-                            Click="OnFilterClick" Tag="Pinned" CornerRadius="{StaticResource RadiusButton}">
-                        <TextBlock Text="已固定" FontSize="12"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="{Binding Foreground, ElementName=FilterPinnedButton}"
-                                   FontWeight="{Binding FontWeight, ElementName=FilterPinnedButton}"/>
-                    </Button>
+                            Click="OnFilterClick" Tag="Pinned" CornerRadius="{StaticResource RadiusButton}" Content="已固定"/>
                 </Grid>
             </Grid>
 

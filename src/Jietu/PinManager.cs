@@ -78,16 +78,40 @@ internal sealed class PinManager
 
     public void PinFile(string? path)
     {
-        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        _ = PinFileAsync(path);
+    }
+
+    private async Task PinFileAsync(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
         {
             _toast.Show("这张图片已经找不到了");
+            return;
+        }
+
+        byte[] bytes;
+        try
+        {
+            var exists = await Task.Run(() => File.Exists(path));
+            if (!exists)
+            {
+                _toast.Show("这张图片已经找不到了");
+                return;
+            }
+
+            bytes = await File.ReadAllBytesAsync(path);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex);
+            _toast.Show("这张图片无法加载，可能已被删除或占用");
             return;
         }
 
         var window = CreatePinnedWindow();
         try
         {
-            window.ShowFile(path);
+            window.ShowFile(path, bytes);
         }
         catch (Exception ex)
         {

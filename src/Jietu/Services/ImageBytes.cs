@@ -484,7 +484,7 @@ internal static class ImageBytes
         return false;
     }
 
-    private static void FillAlpha(byte[] pixels)
+    internal static void FillAlpha(byte[] pixels)
     {
         var span = pixels.AsSpan();
         var offset = 0;

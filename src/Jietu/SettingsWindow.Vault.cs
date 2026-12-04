@@ -132,15 +132,29 @@ public sealed partial class SettingsWindow
 
     // ---------------- 浏览器自动填充集成 ----------------
 
-    private void RefreshBrowserIntegrationState()
+    private int _browserProbeGen;
+
+    private async void RefreshBrowserIntegrationState()
     {
         if (VaultBrowserStatus is null)
         {
             return;
         }
 
-        var enabled = BrowserIntegration.IsEnabled() && _host.Settings.VaultBrowserIntegration;
-        var configuredId = BrowserIntegration.GetConfiguredExtensionId();
+        var gen = ++_browserProbeGen;
+        var hostEnabled = _host.Settings.VaultBrowserIntegration;
+        var (regEnabled, configuredId, extFolder, browsers) = await Task.Run(() => (
+            BrowserIntegration.IsEnabled(),
+            BrowserIntegration.GetConfiguredExtensionId(),
+            BrowserIntegration.FindExtensionFolder(),
+            BrowserIntegration.DetectBrowsers()));
+
+        if (gen != _browserProbeGen || VaultBrowserStatus is null)
+        {
+            return;
+        }
+
+        var enabled = regEnabled && hostEnabled;
 
         // 回填已关联的 ID：输入框没在编辑中时才覆盖，避免打断正在输入的用户。
         if (VaultExtIdBox.FocusState == FocusState.Unfocused && !string.IsNullOrEmpty(configuredId))
@@ -151,10 +165,9 @@ public sealed partial class SettingsWindow
         {
             // 还没关联时按扩展文件夹路径预计算 ID：用户在浏览器里加载的就是这个文件夹，
             // ID 一致，免去去 chrome://extensions 复制粘贴这一步。
-            var folder = BrowserIntegration.FindExtensionFolder();
-            if (folder != null)
+            if (extFolder != null)
             {
-                VaultExtIdBox.Text = BrowserIntegration.ComputeUnpackedExtensionId(folder);
+                VaultExtIdBox.Text = BrowserIntegration.ComputeUnpackedExtensionId(extFolder);
             }
         }
 
@@ -172,7 +185,6 @@ public sealed partial class SettingsWindow
             && !string.Equals(VaultExtIdBox.Text.Trim(), configuredId, StringComparison.OrdinalIgnoreCase));
 
         // 浏览器检测行：装了哪个浏览器就显示哪一行。
-        var browsers = BrowserIntegration.DetectBrowsers();
         VaultChromeRow.Visibility = browsers.Any(b => b.Id == "chrome") ? Visibility.Visible : Visibility.Collapsed;
         VaultEdgeRow.Visibility = browsers.Any(b => b.Id == "edge") ? Visibility.Visible : Visibility.Collapsed;
 

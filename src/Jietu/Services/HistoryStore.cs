@@ -6,9 +6,14 @@ public sealed class HistoryStore : IDisposable
 {
     // 数据库损坏恢复需要关闭后重新打开，因此不能是 readonly。
     private SqliteConnection _connection;
+    private readonly string _databasePath;
     private readonly string _imageDirectory;
     private readonly Func<string, bool>? _isFileInUse;
     private readonly object _gate = new();
+    private SqliteCommand? _getTextCmd;
+    private SqliteCommand? _findHashCmd;
+    private SqliteCommand? _readByIdCmd;
+    private Task? _ftsVerifyTask;
 
     /// <summary>历史图片的落盘目录（构造时指定），入库方写文件时从这里取路径。</summary>
     public string ImageDirectory => _imageDirectory;
@@ -37,6 +42,7 @@ public sealed class HistoryStore : IDisposable
 
     public HistoryStore(string databasePath, string imageDirectory, Func<string, bool>? isFileInUse = null)
     {
+        _databasePath = databasePath;
         _imageDirectory = imageDirectory;
         _isFileInUse = isFileInUse;
         LastRecoveryMessage = null;
@@ -62,6 +68,7 @@ public sealed class HistoryStore : IDisposable
             Log.Error("历史数据库初始化失败，尝试备份并重建：" + ex.Message);
             try
             {
+                DisposePreparedCommands();
                 _connection.Dispose();
             }
             catch
@@ -158,7 +165,11 @@ public sealed class HistoryStore : IDisposable
     }
 
     public ClipRecord? TryAdd(string kind, string? text, string? imagePath, string contentHash, string source, DateTimeOffset? created = null, byte[]? html = null, byte[]? rtf = null)
+        => TryAddWithPath(kind, text, imagePath, contentHash, source, out _, created, html, rtf);
+
+    internal ClipRecord? TryAddWithPath(string kind, string? text, string? imagePath, string contentHash, string source, out string? existingImagePath, DateTimeOffset? created = null, byte[]? html = null, byte[]? rtf = null)
     {
+        existingImagePath = null;
         if (string.IsNullOrWhiteSpace(contentHash))
         {
             return null;
@@ -171,25 +182,35 @@ public sealed class HistoryStore : IDisposable
                 return null;
             }
 
+            using var tx = _connection.BeginTransaction();
             var createdMs = (created ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds();
-            var existing = FindHashUnlocked(contentHash);
+            var existing = FindHashUnlocked(contentHash, tx);
             if (existing != null)
             {
-                if (IsNewestUnlocked(existing))
+                if (IsNewestUnlocked(existing, tx))
                 {
+                    if (kind == ClipKind.Image)
+                    {
+                        existingImagePath = ImagePathOf(existing, tx);
+                    }
                     return null;
                 }
 
                 using var update = _connection.CreateCommand();
+                update.Transaction = tx;
                 update.CommandText = "UPDATE items SET created_utc = $created WHERE id = $id;";
                 update.Parameters.AddWithValue("$created", createdMs);
                 update.Parameters.AddWithValue("$id", existing);
                 update.ExecuteNonQuery();
-                return ReadByIdUnlocked(existing);
+                var updated = ReadByIdUnlocked(existing, tx);
+                tx.Commit();
+                existingImagePath = updated?.ImagePath;
+                return updated;
             }
 
             var id = Guid.NewGuid().ToString("N");
             using var command = _connection.CreateCommand();
+            command.Transaction = tx;
             command.CommandText = """
                 INSERT INTO items (id, kind, text, image_path, content_hash, created_utc, source, html, rtf)
                 VALUES ($id, $kind, $text, $image, $hash, $created, $source, $html, $rtf);
@@ -204,6 +225,7 @@ public sealed class HistoryStore : IDisposable
             command.Parameters.AddWithValue("$html", (object?)html ?? DBNull.Value);
             command.Parameters.AddWithValue("$rtf", (object?)rtf ?? DBNull.Value);
             command.ExecuteNonQuery();
+            tx.Commit();
             return new ClipRecord
             {
                 Id = id,
@@ -228,10 +250,9 @@ public sealed class HistoryStore : IDisposable
                 return null;
             }
 
-            using var command = _connection.CreateCommand();
-            command.CommandText = "SELECT text FROM items WHERE id = $id;";
-            command.Parameters.AddWithValue("$id", id);
-            return command.ExecuteScalar() as string;
+            var cmd = _getTextCmd ??= PrepareCommand("SELECT text FROM items WHERE id = $id;", ("$id", SqliteType.Text));
+            cmd.Parameters[0].Value = id;
+            return cmd.ExecuteScalar() as string;
         }
     }
 
@@ -478,6 +499,7 @@ public sealed class HistoryStore : IDisposable
 
     public void Delete(string id)
     {
+        string? path;
         lock (_gate)
         {
             if (IsUnavailable)
@@ -485,13 +507,14 @@ public sealed class HistoryStore : IDisposable
                 return;
             }
 
-            var path = ImagePathOf(id);
+            path = ImagePathOf(id);
             using var command = _connection.CreateCommand();
             command.CommandText = "DELETE FROM items WHERE id = $id;";
             command.Parameters.AddWithValue("$id", id);
             command.ExecuteNonQuery();
-            DeleteFile(path);
         }
+
+        DeleteFile(path);
     }
 
     public void SetPinned(string id, bool pinned)
@@ -568,10 +591,21 @@ public sealed class HistoryStore : IDisposable
 
     public void Dispose()
     {
-        // 与其他操作一致持 _gate：防止后台 OCR 回写、后台 FTS 校验等还在执行 SQL 时连接被中途关掉。
+        // 先标记 _disposed 并在锁外等后台 FTS 校验结束，确保 Windows 上所有 sqlite3 文件句柄已完全释放（不锁死 _gate）。
+        _disposed = true;
+        try
+        {
+            _ftsVerifyTask?.Wait(1000);
+        }
+        catch
+        {
+            // 后台校验已记日志或被忽略
+        }
+
+        // 与其他操作一致持 _gate：防止后台 OCR 回写、写入还在执行 SQL 时连接被中途关掉。
         lock (_gate)
         {
-            _disposed = true;
+            DisposePreparedCommands();
             _connection.Dispose();
         }
     }
@@ -689,38 +723,62 @@ public sealed class HistoryStore : IDisposable
         return command.ExecuteScalar() as string;
     }
 
-    private string? FindHashUnlocked(string contentHash)
+    private string? FindHashUnlocked(string contentHash, SqliteTransaction? tx = null)
     {
-        using var command = _connection.CreateCommand();
-        command.CommandText = "SELECT id FROM items WHERE content_hash = $hash ORDER BY created_utc DESC, id DESC LIMIT 1;";
-        command.Parameters.AddWithValue("$hash", contentHash);
-        return command.ExecuteScalar() as string;
+        var cmd = _findHashCmd ??= PrepareCommand("SELECT id FROM items WHERE content_hash = $hash ORDER BY created_utc DESC, id DESC LIMIT 1;", ("$hash", SqliteType.Text));
+        cmd.Transaction = tx;
+        cmd.Parameters[0].Value = contentHash;
+        return cmd.ExecuteScalar() as string;
     }
 
-    private bool IsNewestUnlocked(string id)
+    private bool IsNewestUnlocked(string id, SqliteTransaction? tx = null)
     {
         using var command = _connection.CreateCommand();
+        command.Transaction = tx;
         command.CommandText = "SELECT id FROM items ORDER BY created_utc DESC, id DESC LIMIT 1;";
         return (command.ExecuteScalar() as string) == id;
     }
 
-    private ClipRecord? ReadByIdUnlocked(string id)
+    private ClipRecord? ReadByIdUnlocked(string id, SqliteTransaction? tx = null)
     {
-        using var command = _connection.CreateCommand();
-        command.CommandText = """
+        var cmd = _readByIdCmd ??= PrepareCommand("""
             SELECT id, kind, substr(text, 1, $preview), image_path, content_hash, created_utc, source, pinned
             FROM items
             WHERE id = $id;
-            """;
-        command.Parameters.AddWithValue("$preview", PreviewChars);
-        command.Parameters.AddWithValue("$id", id);
-        using var reader = command.ExecuteReader();
+            """, ("$preview", SqliteType.Integer), ("$id", SqliteType.Text));
+        cmd.Transaction = tx;
+        cmd.Parameters[0].Value = PreviewChars;
+        cmd.Parameters[1].Value = id;
+        using var reader = cmd.ExecuteReader();
         return reader.Read() ? Read(reader) : null;
     }
 
-    private string? ImagePathOf(string id)
+    private SqliteCommand PrepareCommand(string sql, params (string Name, SqliteType Type)[] parameters)
+    {
+        var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (name, type) in parameters)
+        {
+            cmd.Parameters.Add(new SqliteParameter(name, type));
+        }
+        cmd.Prepare();
+        return cmd;
+    }
+
+    private void DisposePreparedCommands()
+    {
+        _getTextCmd?.Dispose();
+        _getTextCmd = null;
+        _findHashCmd?.Dispose();
+        _findHashCmd = null;
+        _readByIdCmd?.Dispose();
+        _readByIdCmd = null;
+    }
+
+    private string? ImagePathOf(string id, SqliteTransaction? tx = null)
     {
         using var command = _connection.CreateCommand();
+        command.Transaction = tx;
         command.CommandText = "SELECT image_path FROM items WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id);
         return command.ExecuteScalar() as string;
@@ -964,10 +1022,46 @@ public sealed class HistoryStore : IDisposable
     /// </summary>
     private void VerifyFtsInBackground()
     {
-        _ = Task.Run(() =>
+        _ftsVerifyTask = Task.Run(() =>
         {
             try
             {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                // 在独立的只读 WAL 连接上做 FTS5 深度校验，避免长时间持有 _gate 阻塞 UI 线程查询
+                bool inSync;
+                if (string.Equals(_databasePath, ":memory:", StringComparison.OrdinalIgnoreCase))
+                {
+                    lock (_gate)
+                    {
+                        if (_disposed)
+                        {
+                            return;
+                        }
+
+                        inSync = FtsInSyncOn(_connection);
+                    }
+                }
+                else
+                {
+                    using var probe = CreateConnection(_databasePath);
+                    probe.Open();
+                    using (var busy = probe.CreateCommand())
+                    {
+                        busy.CommandText = "PRAGMA busy_timeout=2000;";
+                        busy.ExecuteNonQuery();
+                    }
+                    inSync = FtsInSyncOn(probe);
+                }
+
+                if (inSync || _disposed)
+                {
+                    return;
+                }
+
                 lock (_gate)
                 {
                     if (_disposed)
@@ -975,10 +1069,7 @@ public sealed class HistoryStore : IDisposable
                         return;
                     }
 
-                    if (!FtsInSync())
-                    {
-                        RebuildFtsIndex();
-                    }
+                    RebuildFtsIndex();
                 }
             }
             catch (Exception ex)
@@ -1006,12 +1097,12 @@ public sealed class HistoryStore : IDisposable
     /// 改用 FTS5 的深度 integrity-check（rank=1）：它逐行比对索引与内容表，
     /// 触发器丢失、索引陈旧或索引损坏都会在这里暴露（实测 SQLite 3.49 抛 "database disk image is malformed"）。
     /// </summary>
-    private bool FtsInSync()
+    private static bool FtsInSyncOn(SqliteConnection conn)
     {
         try
         {
             // 空库没有可校验的内容，直接算同步，省掉每次启动的整索引扫描。
-            using (var command = _connection.CreateCommand())
+            using (var command = conn.CreateCommand())
             {
                 command.CommandText = "SELECT COUNT(*) FROM items;";
                 if (Convert.ToInt64(command.ExecuteScalar()) == 0)
@@ -1020,7 +1111,7 @@ public sealed class HistoryStore : IDisposable
                 }
             }
 
-            using var check = _connection.CreateCommand();
+            using var check = conn.CreateCommand();
             check.CommandText = "INSERT INTO items_fts(items_fts, rank) VALUES('integrity-check', 1);";
             check.ExecuteNonQuery();
             return true;

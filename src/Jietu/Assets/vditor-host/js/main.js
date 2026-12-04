@@ -45,6 +45,7 @@ import {
   initSearchEvents,
   openFind,
   refreshSearch,
+  scheduleSearchRefresh,
   updateReplaceAvailability,
 } from "./search.js";
 import { initLightboxEvents, isLightboxOpen, openLightboxForImage } from "./lightbox.js";
@@ -193,7 +194,7 @@ async function enterEdit() {
         state.markdownText = value;
         updateEmptyHint(value);
         scheduleOutline();
-        refreshSearch();
+        scheduleSearchRefresh();
         updateProgress();
       },
     });
@@ -292,6 +293,7 @@ async function loadDocument(text, { readOnly = false, preserveScroll = false } =
   state.readOnlyDocument = Boolean(readOnly);
   updateReplaceAvailability();
 
+  clearBootEditOffTimer();
   if (readOnly) {
     showBanner({
       text: "超大文档已开启纯净只读模式（为保持流畅已禁用编辑）。",
@@ -754,7 +756,20 @@ function boot() {
   buildOutline();
   hideBoot();
   post("ready", "");
-  setTimeout(() => post("uiState", "edit:off"), 100);
+  bootEditOffTimer = setTimeout(() => {
+    bootEditOffTimer = null;
+    if (state.readingMode) {
+      post("uiState", "edit:off");
+    }
+  }, 100);
+}
+
+let bootEditOffTimer = null;
+function clearBootEditOffTimer() {
+  if (bootEditOffTimer) {
+    clearTimeout(bootEditOffTimer);
+    bootEditOffTimer = null;
+  }
 }
 
 boot();
