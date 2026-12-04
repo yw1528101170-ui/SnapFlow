@@ -132,6 +132,7 @@ class VditorStub {
     setTimeout(() => options.after && options.after(), 0);
   }
   setValue(v) { this.value = v; if (this.options.input) { this.options.input(v); } }
+  insertValue(v) { this.value += v; if (this.options.input) { this.options.input(this.value); } }
   getValue() { return this.value; }
   setTheme() { }
   focus() { }
@@ -300,6 +301,23 @@ async function run() {
     click({ target: icon });
     assert(copyHandlerRan, "捕获层把事件拦住了，target 的内联 onclick 没跑");
     assert(!editing(), "点复制图标不该进编辑态");
+  });
+
+  await test("宿主 insertMarkdown 消息：自动进编辑态并插入内容", async () => {
+    hostMessage({ type: "setMarkdown", payload: "# 标题\n" });
+    await wait(20);
+    assert(!editing(), "准备前置阅读态失败");
+    hostMessage({ type: "insertMarkdown", payload: "![](img/test.png)" });
+    assert(editing(), "插入图片链接时没进入编辑态");
+    const lastText = posted.filter((m) => m.type === "change").pop();
+    assert(lastText && lastText.payload.indexOf("![](img/test.png)") >= 0, "没有回传插入后的内容");
+  });
+
+  await test("宿主 getHtml 消息：回传 html 字段", async () => {
+    byId.get("__reset").innerHTML = "<h1>标题</h1>";
+    hostMessage({ type: "getHtml" });
+    const html = posted.filter((m) => m.type === "html").pop();
+    assert(html && typeof html.payload === "string", "没回 html");
   });
 
   console.log(checks.join("\n"));

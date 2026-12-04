@@ -1607,46 +1607,4 @@ public sealed partial class SettingsWindow : Window
             AiTestProgress.Visibility = Visibility.Collapsed;
         }
     }
-
-    private void OnOpenAppDir(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var dir = AppContext.BaseDirectory;
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = dir,
-                UseShellExecute = true,
-            });
-        }
-        catch (Exception ex)
-        {
-            Log.Info("打开应用目录失败：" + ex.Message);
-        }
-    }
-
-    /// <summary>打开随包分发的第三方组件与数据来源声明（exe 同目录的 third-party-notices.md）。</summary>
-    private async void OnOpenThirdPartyNotices(object sender, RoutedEventArgs e)
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "third-party-notices.md");
-        try
-        {
-            if (!File.Exists(path))
-            {
-                await ShowSettingsInfoAsync("第三方声明",
-                    "未找到 third-party-notices.md。\n该文件随安装包分发，位于 SnapFlow 安装目录；也可在源码仓库的 docs/ 目录查看。");
-                return;
-            }
-
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = path,
-                UseShellExecute = true,
-            });
-        }
-        catch (Exception ex)
-        {
-            Log.Info("打开第三方声明失败：" + ex.Message);
-        }
-    }
 }

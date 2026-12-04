@@ -9,7 +9,8 @@ namespace Jietu;
 /// </summary>
 internal sealed class TrayController
 {
-    private readonly HistoryWindow _history;
+    private readonly Func<HistoryWindow> _ensureHistory;
+    private readonly Func<HistoryWindow?> _peekHistory;
     private readonly PinManager _pins;
     private readonly TrayIcon _tray;
     private readonly CaptureOrchestrator _capture;
@@ -29,7 +30,8 @@ internal sealed class TrayController
     private long _lastTrayClick;
 
     public TrayController(
-        HistoryWindow history,
+        Func<HistoryWindow> ensureHistory,
+        Func<HistoryWindow?> peekHistory,
         PinManager pins,
         TrayIcon tray,
         CaptureOrchestrator capture,
@@ -47,7 +49,8 @@ internal sealed class TrayController
         Action lockVault,
         Action showMarkdown)
     {
-        _history = history;
+        _ensureHistory = ensureHistory;
+        _peekHistory = peekHistory;
         _pins = pins;
         _tray = tray;
         _capture = capture;
@@ -82,13 +85,13 @@ internal sealed class TrayController
                 _pins.RestoreGhosts();
                 return;
             }
-            if (_history.IsOpen)
+            if (_peekHistory() is { IsOpen: true } openHistory)
             {
-                _history.Dismiss();
+                openHistory.Dismiss();
             }
             else
             {
-                _history.Present(foreground);
+                _ensureHistory().Present(foreground);
             }
 
             return;
@@ -134,7 +137,7 @@ internal sealed class TrayController
                 _track(_capture.CaptureAsync(foreground, 10));
                 break;
             case TrayCommand.ShowHistory:
-                _history.Present(foreground);
+                _ensureHistory().Present(foreground);
                 break;
             case TrayCommand.ShowVault:
                 _showVault();

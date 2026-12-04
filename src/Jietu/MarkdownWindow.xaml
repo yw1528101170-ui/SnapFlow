@@ -8,7 +8,8 @@
     <!-- 骨架与其它窗口一致：自绘标题栏在最上，内容居中，底部一条状态条。
          编辑器本体是 WebView2，工具栏（加粗/列表/表格等）由 Vditor 自己画在里面，
          C# 这边只留"打开/保存"两个真需要宿主做的事。 -->
-    <Grid x:Name="Root" Background="Transparent">
+    <Grid x:Name="Root" Background="Transparent"
+          AllowDrop="True" DragOver="OnWindowDragOver" Drop="OnWindowDrop">
         <Grid.RowDefinitions>
             <RowDefinition Height="46"/>
             <RowDefinition Height="*"/>
@@ -26,11 +27,13 @@
             <KeyboardAccelerator Key="H" Modifiers="Control" Invoked="OnReplaceShortcut"/>
         </Grid.KeyboardAccelerators>
 
-        <Grid x:Name="TitleBar" Grid.Row="0" Padding="14,0,150,0" ColumnSpacing="10">
+        <Grid x:Name="TitleBar" Grid.Row="0" Padding="14,0,150,0" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
@@ -85,7 +88,17 @@
                     <TextBlock Text="新建" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
-            <Button x:Name="OpenButton" Grid.Column="6" Height="30" Padding="10,0" FontSize="12"
+            <Button x:Name="RecentButton" Grid.Column="6" Height="30" Padding="8,0" FontSize="12"
+                    CornerRadius="6" ToolTipService.ToolTip="最近打开的笔记">
+                <Button.Flyout>
+                    <MenuFlyout x:Name="RecentFlyout" Opening="OnRecentFlyoutOpening"/>
+                </Button.Flyout>
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <FontIcon Glyph="&#xE81C;" FontSize="12"/>
+                    <TextBlock Text="最近" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="OpenButton" Grid.Column="7" Height="30" Padding="10,0" FontSize="12"
                     CornerRadius="6" Click="OnOpenClick"
                     ToolTipService.ToolTip="打开 Markdown 文件（Ctrl+O）">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -93,13 +106,35 @@
                     <TextBlock Text="打开" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
-            <Button x:Name="SaveButton" Grid.Column="7" Height="30" Padding="10,0" FontSize="12"
+            <Button x:Name="SaveButton" Grid.Column="8" Height="30" Padding="10,0" FontSize="12"
                     CornerRadius="6" Click="OnSaveClick"
                     ToolTipService.ToolTip="保存（Ctrl+S）">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <FontIcon Glyph="&#xE74E;" FontSize="12"/>
                     <TextBlock Text="保存" VerticalAlignment="Center"/>
                 </StackPanel>
+            </Button>
+            <Button x:Name="MoreButton" Grid.Column="9" Width="30" Height="30" Padding="0"
+                    CornerRadius="6" BorderThickness="0" Background="Transparent"
+                    ToolTipService.ToolTip="导出与文件操作">
+                <Button.Flyout>
+                    <MenuFlyout x:Name="MoreFlyout" Opening="OnMoreFlyoutOpening">
+                        <MenuFlyoutItem x:Name="ExportPdfItem" Text="导出为 PDF…" Click="OnExportPdfClick">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA90;"/></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem x:Name="ExportHtmlItem" Text="导出为 HTML…" Click="OnExportHtmlClick">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;"/></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutSeparator/>
+                        <MenuFlyoutItem Text="另存为… (Ctrl+Shift+S)" Click="OnSaveAsClick">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE792;"/></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem x:Name="OpenFolderItem" Text="打开所在文件夹" Click="OnOpenFolderClick">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;"/></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                    </MenuFlyout>
+                </Button.Flyout>
+                <FontIcon Glyph="&#xE712;" FontSize="13"/>
             </Button>
         </Grid>
 

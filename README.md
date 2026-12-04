@@ -1,7 +1,7 @@
 # SnapFlow (瞬流)
 
 <p align="center">
-  <b>轻量、现代且高效率的 Windows 智能截图、贴图、剪贴板、本地密码库、Markdown 笔记、AI 视觉与屏幕性能监控工作流工具</b>
+  <b>轻量、现代的 Windows 智能截图、贴图、剪贴板、本地密码库、Markdown 笔记、AI 视觉与屏幕性能监控工具</b>
 </p>
 
 <p align="center">
@@ -12,80 +12,130 @@
 
 ---
 
-## 📥 下载
+## 📥 下载与安装
 
-前往 **[Releases 发布页](https://github.com/yw1528101170-ui/SnapFlow/releases/latest)** 下载最新版本：
+前往 **[Releases 发布页](https://github.com/yw1528101170-ui/SnapFlow/releases/latest)** 获取最新版本（要求 64 位 Windows 10 19041+ 或 Windows 11）：
 
-| 文件 | 适合 |
+| 文件 | 适用场景 |
 | :--- | :--- |
-| `SnapFlow-Setup-v<x.y.z>.exe` | 推荐安装版：向导式安装、开机自启、可一键卸载 |
-| `SnapFlow-v<x.y.z>-win-x64-Portable.zip` | 绿色免安装版：解压即用 |
-| `SHA256SUMS.txt` | 完整性校验清单（`Get-FileHash` / `sha256sum` 比对） |
+| `SnapFlow-Setup-v<x.y.z>.exe` | **推荐安装版**：向导式安装到当前用户目录（无需管理员），支持桌面快捷方式、开机自启与一键卸载 |
+| `SnapFlow-v<x.y.z>-win-x64-Portable.zip` | **绿色便携版**：解压即用，内置完整 .NET 与 WinUI 运行时 |
+| `SHA256SUMS.txt` | 完整性校验清单（可用 `Get-FileHash` 或 `sha256sum` 比对） |
+
+> 安装版与便携版均自带 .NET 10 与 Windows App SDK 运行时，开箱即用；仅「Markdown 笔记」依赖系统中的 Microsoft Edge WebView2 运行时（Windows 11 默认自带，缺失时该模块会显示引导下载页，其余功能不受影响）。
 
 ---
 
-## 🌟 核心特性
+## 🌟 核心功能
 
-- **智能选区与元素吸附**：鼠标悬停自动吸附窗口、按钮或面板边界，支持像素级微调与放大镜辅助；配矩形、椭圆、箭头、画笔、荧光笔、文字、马赛克、聚光灯、Emoji 表情与步骤序号标注。
-- **贴图置顶 (Pin)**：截图一键钉在桌面最前，支持缩放、拖动、复制。
-- **滚动长截图**：智能拼接长网页、聊天记录与长图表；托盘另提供 1~10 秒延时截图。
-- **离线 OCR**：毫秒级提取图片文字，支持复制与翻译；另有一键解析屏幕二维码/条形码。
-- **取色器**：放大镜下精准定位像素，显示 RGB/HEX，按 `C` 直接复制色值。
-- **剪贴板历史**：`Alt+V` 唤出，统一管理最近的文字与图像，支持搜索回溯。
-- **本地密码库**：Argon2id + AES-256-GCM 整库加密，主密码不出本机；Windows Hello 快速解锁、加密备份与恢复、Chrome/Edge/Bitwarden CSV 导入、回收站与密码体检；窗口防截屏、机密复制不进剪贴板历史且定时清除、空闲/锁屏/睡眠自动锁定。配套浏览器扩展（`ext/snapflow-vault`，随安装包分发）支持 Chrome/Edge 站点自动填充与强密码生成。
-- **Markdown 笔记**：`Alt+M` 唤出单栏、所见即所得的编辑窗口（Vditor 内核 + WebView2 渲染，资源全部离线内置，断网也能正常排版）。打开即阅读态、单击进编辑；`F9` 大纲抽屉、`F8` 专注模式、页面内 `Ctrl+F` / `Ctrl+H` 查找替换；笔记里的相对路径图片直接显示、宽表格横向滚动、代码块带语言角标。文件侧支持 UTF-8 / GB18030 编码自动识别、原子写入（上一版备份留在数据目录，不污染笔记文件夹）、空闲 2 秒自动保存、每 15 秒崩溃草稿、外部修改冲突「覆盖 / 另存为 / 取消」三选。
-- **AI 视觉对话**：截图一键发给多模态大模型，流式回答、多轮追问、Markdown 渲染（在设置中配置 API 端点与密钥）。
-- **屏幕性能监控悬浮窗 (OSD)**：贴屏幕顶部居中的极简置顶挂件，鼠标全穿透零干扰，实时监控 GPU（利用率/显存/温度，LUID 多卡适配）、CPU 实时频率与利用率、内存与网络速率，口径对齐任务管理器；常态吸附成一窄条只显示四条细轨，鼠标悬停展开为详细版，截图时智能避让。
-- **流畅动效**：OSD「灵动岛」阻尼弹簧展开收起、数值指数缓动；系统 Toast 玻璃胶囊上浮淡入、宽度弹性形变。
-- **开箱即用**：自带完整 .NET 运行时，常驻托盘，内存与 CPU 占用极低；Fluent Design 深浅色自适应。
+### 截图、贴图与图像识别
+- **智能选区与像素微调**：自动吸附窗口与 UI 控件边界，支持放大镜预览、多屏 / HDR 色调映射，以及方向键 1px / 10px 微调选区。
+- **丰富标注工具**：矩形、椭圆、箭头、画笔、荧光笔、文字、马赛克、聚光灯、Emoji 表情与步骤序号；支持逐级 `Esc` 退回与 `Ctrl+Z` / `Ctrl+Y` 撤销重做。
+- **贴图置顶 (Pin)**：截图一键钉在桌面最前，支持缩放、拖动、多图对照与鼠标穿透恢复。
+- **滚动长截图 & 延时截图**：支持滚动网页/长列表自动拼接；托盘菜单提供 3 / 5 / 10 秒延时截图。
+- **离线 OCR & 条码识别**：本地毫秒级提取截图文字并支持翻译，另有一键解析屏幕二维码 / 条形码。
+- **屏幕取色器**：放大镜下实时显示像素 RGB / HEX，按 `C` 复制 HEX 色值，按 `Shift+C` 复制 `rgb(...)`。
+- **AI 视觉对话**：截图一键发送给多模态大模型，支持流式输出、多轮追问与 Markdown 渲染（在「设置 → AI 视觉」配置端点与密钥）。
+
+### 效率工具箱
+- **剪贴板历史 (`Alt + V`)**：SQLite + 全文索引统一管理近期文本与图片记录，支持搜索、暂停记录、自动过滤密码管理器隐私标记（`ExcludeClipboardContentFromMonitorProcessing`）与终端进程。
+- **本地加密密码库 (`Alt + P`)**：
+  - Argon2id + AES-256-GCM 整库加密（80 字节头经 AAD 认证），主密码不出本机。
+  - 支持 Windows Hello 快速解锁、加密备份与恢复、Chrome / Edge / Bitwarden CSV 导入、回收站与密码体检、TOTP 两步验证与密码短语生成（EFF 词表）。
+  - 窗口防截屏、机密复制不入历史并定时清除、空闲 / 锁屏 / 睡眠自动锁定。
+  - 配套 Chromium 扩展（`ext/snapflow-vault`，随包分发），支持 Chrome / Edge 按需注入自动填充、展示并复制当前条目 TOTP 验证码以及将网页登录凭据一键保存到密码库。
+- **Markdown 笔记 (`Alt + M`)**：
+  - 基于 WebView2 + 离线内置 Vditor 4.0.1（`https://snapflow.local` 虚拟域映射），断网也可正常排版代码高亮与数学公式。
+  - 阅读态与编辑态统一画布：打开有内容文档默认为无工具栏阅读态，单击正文进入编辑态，`Esc` 退回阅读态；空白文档自动进入编辑态。
+  - 支持标题大纲抽屉（`F9`）、专注模式（`F8`）、页面内查找替换（`Ctrl+F` / `Ctrl+H`）、图片灯箱、粘贴/拖入图片落盘到同级 `img/` 目录、拖拽或命令行传入 `.md/.txt` 文件直开、最近打开列表、导出 PDF / HTML、打开所在文件夹及深浅色自适应。
+  - UTF-8 / UTF-8 BOM / GB18030 编码自动识别与保留；`.snapflow.tmp` + `File.Replace` 原子写入（上一版 `.bak` 留存数据目录，不污染笔记目录）；空闲 2 秒自动保存、每 15 秒崩溃草稿、外部修改冲突三选提示。
+- **屏幕性能监控悬浮窗 (OSD)**：置顶极简状态条（鼠标全穿透、截图自动避让），实时监控 GPU（利用率 / 显存 / 温度，LUID 多卡适配）、CPU 频率与利用率、内存及网络速率；支持停靠主屏或跟随鼠标、悬停弹簧展开。
 
 ---
 
 ## ⌨️ 快捷键速查
 
+### 全局热键（可在「设置 → 快捷按键」自定义）
 | 功能 | 默认快捷键 | 说明 |
 | :--- | :--- | :--- |
-| **区域截图** | `Alt + A` | 激活截图遮罩，可框选、标注、贴图或长截图 |
-| **剪贴板历史** | `Alt + V` | 唤出剪贴板历史面板 |
-| **密码库** | `Alt + P` | 打开/锁定本地加密密码库（未创建时进入引导） |
-| **Markdown 笔记** | `Alt + M` | 打开 Markdown 笔记窗口（接着上次那篇） |
-| **复制颜色值** | `C` | 取色器激活时复制光标像素 HEX 色值 |
-| **撤销标注** | `Ctrl + Z` | 撤销上一次画笔或形状 |
-| **完成并复制** | `Enter` / 双击选区 | 复制到剪贴板并退出遮罩 |
-| **取消 / 关闭** | `Esc` | 退出截图或关闭当前窗口 |
+| 区域截图 | `Alt + A` | 启动全屏截图遮罩 |
+| 剪贴板历史 | `Alt + V` | 打开 / 隐藏剪贴板历史窗口 |
+| 本地密码库 | `Alt + P` | 打开 / 锁定本地密码库 |
+| Markdown 笔记 | `Alt + M` | 唤出 Markdown 笔记（自动续开上次笔记） |
 
-> 快捷键可在「设置」中自由修改（右键托盘图标 → 设置）。
+### 截图遮罩内
+| 操作 | 快捷键 |
+| :--- | :--- |
+| 复制取色器色值 | `C`（HEX）/ `Shift + C`（RGB） |
+| 切换标注工具 | `1`~`9` 或 `R / E / A / P / M / T / N / H / S` |
+| 微调已锁定选区 | `方向键`（1px）/ `Shift + 方向键`（10px） |
+| 撤销 / 重做标注 | `Ctrl + Z` / `Ctrl + Y`（或 `Ctrl + Shift + Z`） |
+| 完成并复制 | `Enter`、`Ctrl + C` 或双击选区 |
+| 逐级取消 / 退出 | `Esc` |
+
+### Markdown 笔记窗口内
+| 操作 | 快捷键 |
+| :--- | :--- |
+| 新建 / 打开 / 保存 / 另存为 | `Ctrl + N` / `Ctrl + O` / `Ctrl + S` / `Ctrl + Shift + S` |
+| 查找 / 替换 | `Ctrl + F` / `Ctrl + H` |
+| 大纲抽屉 / 专注模式 | `F9` / `F8` |
+| 退出编辑态（或关闭查找栏/灯箱） | `Esc` |
 
 ---
 
-## 🛠️ 构建与打包
+## 🛠️ 构建、测试与打包
 
-环境：Windows 10 (19041+) / Windows 11（x64）、[.NET 10 SDK](https://dotnet.microsoft.com/)、[Inno Setup 6](https://jrsoftware.org/isdl.php)。
+### 环境要求
+- Windows 10 (19041+) / Windows 11（x64）
+- [.NET 10 SDK](https://dotnet.microsoft.com/)（版本约束见 [global.json](global.json)）
+- [Node.js](https://nodejs.org/)（用于运行 Markdown 宿主页无头冒烟测试）
+- [Inno Setup 6](https://jrsoftware.org/isdl.php)（仅生成安装向导时需要）
+
+### 离线依赖与构建命令
+仓库默认通过 [nuget.config](nuget.config) 从 `.nupkg-cache/` 离线还原依赖。首次拉取或换新环境时先联网缓存依赖：
+
+```powershell
+.\scripts\fetch-nupkgs.ps1
+```
+
+常用构建与验证命令：
+
+```powershell
+# 编译主程序（Release x64）
+dotnet build src/Jietu/Jietu.csproj -c Release --nologo
+
+# 运行单元测试（299 项）
+dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release --nologo
+
+# 运行 Markdown 宿主页无头冒烟检查（16 项）
+node scripts/markdown-page-smoke.js
+
+# 运行程序内置自检
+.\src\Jietu\bin\x64\Release\net10.0-windows10.0.19041.0\win-x64\SnapFlow.exe --self-test
+```
+
+### 一键发布打包
 
 ```powershell
 .\installer\build.ps1
 ```
 
-脚本自动完成：发布前门禁（单元测试 + 宿主页冒烟 + 编辑器资源完整性）→ 编译 Release x64 自包含 → 剥离调试符号 → 生成安装包与便携 ZIP → 运行二进制自检 → 在 `dist/` 产出 SHA256SUMS 与 Release Notes。
+脚本会自动读取 [Jietu.csproj](src/Jietu/Jietu.csproj) 中的 `<Version>` 作为唯一版本号，依次执行发布前门禁（资源完整性 + 单元测试 + 宿主页冒烟）、`dotnet publish` 自包含发布、剥离 `.pdb`、Inno Setup 安装包编译、便携版 ZIP 打包、`--self-test` 二进制自检，最终在 `dist/` 输出安装包、便携 ZIP、`SHA256SUMS.txt` 与 `RELEASE_NOTES.md`。
 
-- **安装版**：Inno Setup 向导，装到当前用户目录（无需管理员），可选桌面快捷方式与开机自启；卸载时可选择是否删除用户数据（默认保留，重装可找回）。
-- **便携版**：解压即用，数据保存在 `%LOCALAPPDATA%\SnapFlow`，仅主动开启自启时写一条自启项。
-- 版本号唯一来源是 `src/Jietu/Jietu.csproj` 的 `<Version>`：所有产物文件名、发布说明与「关于」页均自动同步，升版只改这一处。
-- 构建默认从 `.nupkg-cache/` 离线还原依赖；换机器或缓存缺失时先联网执行 `.\scripts\fetch-nupkgs.ps1`。
-- Markdown 编辑器内核 `src/Jietu/Assets/vditor/` **必须入库**（`.gitignore` 只忽略仓库根的 `/dist/`）。缺了它单元测试会直接失败，打出的包也没有编辑器。
+> 注意：`src/Jietu/Assets/vditor/` 为离线编辑器内核资源，已纳入版本库；请勿在 `.gitignore` 中使用无锚定的 `dist/` 规则。
 
 ---
 
-## 🔥 开发调试
+## 🔥 开发与调试
 
-| 你在改什么 | 用哪条 | 延迟 |
+| 修改范围 | 推荐方式 | 说明 |
 | :--- | :--- | :--- |
-| XAML 布局 / 颜色 / Style / DataTemplate | VS F5 + XAML 热重载 | ~1 秒 |
-| C# 逻辑 / 新窗口 / 事件处理器 / `x:Class` / x:Bind | `scripts\dev.ps1` 自动重启 | ~17 秒 |
+| XAML 布局 / 样式 / 颜色 | VS `F5` + XAML 热重载 | 平台选 `x64`，启动配置选 `SnapFlow (dev)` |
+| C# 逻辑 / 新窗口 / `x:Bind` | `.\scripts\dev.ps1` | 源码保存后自动构建并同步到 `.dev-run\app` 优雅重启，不锁 `bin\` 且自动避让 VS 调试器 |
+| Markdown 宿主页脚本 | `node scripts/markdown-page-smoke.js` | 用最小 DOM 桩验证 [index.html](src/Jietu/Assets/vditor-host/index.html) 的内联逻辑（16 项断言） |
+| 窗口 UI 冒烟 | `.\scripts\ui-smoke.ps1` | 启动 Debug (`--dev`) 实例并用 UIAutomation 验证窗口挂载与优雅退出 |
 
-- **VS F5**：平台必须选 **x64**（`Any CPU` 无法启动），启动档选 **`SnapFlow (dev)`**，必须 **F5**（热重载依赖调试器附加）。托盘应用不弹窗口，`--dev` 会自动打开设置页。能热更属性/Style/DataTemplate；新增类、事件处理器、改 `x:Class` 走下一条。
-- **宿主页冒烟**：`node scripts\markdown-page-smoke.js`（需要 Node.js；CI 与 `build.ps1` 都会跑）。宿主页是手写 HTML + 内联脚本，拼错一个名字整页白屏，而 C# 侧测试发现不了——这个脚本用最小 DOM 桩把页面脚本跑一遍，共 14 项断言。
-- **`dev.ps1`**：保存即构建 → 旧进程优雅退出 → 在 `.dev-run\app` 重新拉起并还原窗口；构建期间旧版本持续可用，检测到 VS 正在调试会自动避让，`--dev` 独立单实例通道不与正式版冲突。`-Mode run/build`、`-NoBuild` 等用法与全部细节见脚本头部注释。
+其他诊断启动参数（见 [Program.cs](src/Jietu/Program.cs)）：`--self-test`（内置自检）、`--capture-test`（主屏抓屏检测）、`--ui-preview <dir>`（渲染遮罩预览图）、`--dev`（开发热重载通道，仅 Debug 启用）、`--native-messaging`（浏览器原生消息宿主模式）。
 
 ---
 
@@ -93,23 +143,35 @@
 
 ```text
 jietu/
-├─ src/Jietu/                 # 主程序源码（WinUI 3 / .NET 10，x64）
-│  ├─ Services/               # 抓屏、OCR、剪贴板、历史库、OSD、密码库等服务
-│  │  ├─ Pipeline/            # 截图后的处理流水线（OCR / 翻译 / AI / 分享等）
-│  │  ├─ Markdown/            # Markdown 笔记：读写层、会话状态机、WebView2 桥
-│  │  └─ Vault/               # 密码库：加密容器、会话、桥接、导入导出、体检
-│  ├─ Models/                 # 数据模型与设置
-│  └─ Assets/                 # 应用图标、Vditor 4.0.1 内核（vditor/，含 LICENSE.txt）与宿主页（vditor-host/）
-├─ ext/snapflow-vault/        # 浏览器自动填充扩展（MV3，随安装包分发）
-├─ installer/                 # build.ps1（一键打包）、Jietu.iss、发布说明模板、随包说明
-├─ docs/                      # 第三方组件与数据来源声明
-├─ tools/IconGen/             # 应用图标生成小工具
-├─ scripts/                   # dev.ps1（热重载循环）、fetch-nupkgs.ps1（离线依赖抓取）、markdown-page-smoke.js（宿主页冒烟）
-├─ dist/                      # 唯一对外分发目录：安装包 / 便携 ZIP / SHA256 / 发布说明
-└─ .nupkg-cache/              # 离线 NuGet 缓存（构建依赖，勿提交）
+├─ .github/workflows/ci.yml      # GitHub Actions CI（构建、单测、宿主页冒烟、自检）
+├─ src/Jietu/                    # 主程序源码（WinUI 3 / .NET 10 / x64）
+│  ├─ Models/                    # 设置与剪贴板数据模型
+│  ├─ Styles/                    # 主题令牌（Tokens.xaml）与基础控件样式（Controls.xaml）
+│  ├─ Services/                  # 抓屏、OCR、剪贴板、OSD、材质、诊断更新与底层互操作
+│  │  ├─ Markdown/               # Markdown 笔记读写层、会话状态机与 WebView2 桥接
+│  │  ├─ Pipeline/               # 截图后处理管线与动作处理器
+│  │  └─ Vault/                  # 本地密码库加密容器、会话、导入导出、体检与原生消息宿主
+│  └─ Assets/                    # 应用图标、离线 Vditor 4.0.1 内核与宿主页
+├─ tests/Jietu.Tests/            # xUnit 单元测试与历史版本二进制测试样本（Fixtures）
+├─ ext/snapflow-vault/           # Chromium Manifest V3 密码库自动填充扩展
+├─ installer/                    # 一键打包脚本（build.ps1）、Inno Setup 脚本与发布模板
+├─ scripts/                      # dev.ps1（热重载）、fetch-nupkgs.ps1（离线依赖）、markdown-page-smoke.js、ui-smoke.ps1
+├─ tools/IconGen/                # 应用多尺寸图标生成工具
+├─ docs/                         # 架构与模块说明、第三方组件声明
+└─ dist/                         # 打包发布产物目录（被 .gitignore 忽略）
 ```
 
-> 产物目录分工：`src/Jietu/bin/` 是开发编译输出（勿手动分发）；`.dev-run/app/` 是 `dev.ps1` 的运行镜像（可随时删）；`artifacts/publish/` 是打包中间产物（脚本自动清理）。想直接运行最新代码：解压 `dist/` 里的便携 ZIP 双击 `SnapFlow.exe`。
+延伸阅读：
+- [架构与模块说明](docs/architecture.md)
+- [第三方组件与数据来源声明](docs/third-party-notices.md)
+- [浏览器扩展说明](ext/snapflow-vault/README.md)
+
+---
+
+## 💾 本地数据与隐私
+
+- **数据目录**：`%LOCALAPPDATA%\SnapFlow`（存放 `settings.json`、`history.db`、`vault.spv`、`hello.blob`、`images/`、`thumbs/`、`temp/`、`webview/`、`markdown-draft/`、`markdown-backup/` 与 `log.txt`）。
+- **加密保护**：AI API Key 使用当前 Windows 账户的 DPAPI 加密保存；本地密码库采用 Argon2id 密钥派生与 AES-256-GCM 整库加密，所有密码数据仅保存在本机。
 
 ---
 

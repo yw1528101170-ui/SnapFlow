@@ -75,7 +75,7 @@ public sealed partial class AiVisionWindow : Window
 
     public void AllowClose() => _allowClose = true;
 
-    public async void Analyze(byte[] png, string? customPrompt = null)
+    public async Task AnalyzeAsync(byte[] png, string? customPrompt = null)
     {
         _currentPng = png;
         _lastAnswer = null;
@@ -100,8 +100,10 @@ public sealed partial class AiVisionWindow : Window
             using var sbm = await ImageBytes.FromPngAsync(png);
             ImageInfoLabel.Text = $"{sbm.PixelWidth} × {sbm.PixelHeight} · {png.Length / 1024:N0} KB";
             PopPreview();
-            // 查看器若还开着，同步换成新截图（不抢焦点）
-            _viewer?.ShowImage(png, activate: false);
+            if (_viewer is not null)
+            {
+                await _viewer.ShowImageAsync(png, activate: false);
+            }
         }
         catch (Exception ex)
         {
@@ -625,6 +627,22 @@ public sealed partial class AiVisionWindow : Window
         Motion.Fade(ComposerGlow, 1, 0, 220, Motion.EaseIn);
     }
 
+    private void OnSaveToNoteClick(object sender, RoutedEventArgs e)
+    {
+        var answer = (_lastAnswer ?? ResultText.Text)?.Trim();
+        if (string.IsNullOrWhiteSpace(answer))
+        {
+            _host.Toast.Show("还没有可保存的分析内容");
+            return;
+        }
+
+        var title = string.IsNullOrWhiteSpace(PromptInput.Text)
+            ? "AI 视觉分析"
+            : PromptInput.Text.Trim();
+        var note = $"# {title}\n\n{answer}\n";
+        _host.OpenMarkdownDraft(note, $"AI分析-{DateTime.Now:yyyyMMdd-HHmm}");
+    }
+
     private void OnCopyResultClick(object sender, RoutedEventArgs e)
     {
         var text = _lastAnswer ?? ResultText.Text;
@@ -732,7 +750,7 @@ public sealed partial class AiVisionWindow : Window
                 _viewer.Closed += OnViewerClosed;
             }
 
-            _viewer.ShowImage(_currentPng);
+            _ = _viewer.ShowImageAsync(_currentPng);
         }
         catch (Exception ex)
         {

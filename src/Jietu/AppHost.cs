@@ -7,10 +7,10 @@ namespace Jietu;
 public sealed class AppHost
 {
     private readonly DispatcherQueue _queue;
-    private readonly HistoryWindow _history;
-    // 惰性创建：XAML 控件树构建开销不小，首次真正需要（托盘“设置”、启动出错提示）时才建。
+    // 窗口统一按需惰性构建：冷启动时避免提前构造大型 WinUI XAML 树，缩短启动耗时并降低初始常驻内存。
+    private HistoryWindow? _history;
     private SettingsWindow? _settingsWindow;
-    private readonly OverlayWindow _overlay;
+    private OverlayWindow? _overlay;
     private readonly ToastWindow _toast;
     private readonly MessageWindow _message;
     private readonly ClipboardService _clipboard;
@@ -53,7 +53,6 @@ public sealed class AppHost
         _settingsLoadError = SettingsService.LastLoadError;
         // 基础窗口与剪贴板先建：PinManager 依赖它们，而 HistoryStore 的文件占用回调
         // 又依赖 PinManager——必须保证首个后台清理任务启动时三者都已就位。
-        _overlay = new OverlayWindow();
         _toast = new ToastWindow();
         _pipeline = new PostCapturePipeline([
             new AiVisionCaptureHandler(),
@@ -88,11 +87,8 @@ public sealed class AppHost
             path => _pins.UsesFile(path));
         _storeRecoveryMessage = HistoryStore.LastRecoveryMessage;
         _ingest = new ClipIngestService(_store);
-        _history = new HistoryWindow(this);
-        // 识别在后台线程完成，经 UI 队列推给历史窗口原地刷新。
-        // 订阅必须排在 _history 赋值之后：回调里要用的就是它，先订阅会让编译器
-        // 认为"字段可能还没赋值"（CS8602），而且真出现早到的事件也会空引用。
-        _ingest.Recognized += (id, text) => _queue.TryEnqueue(() => _history.NotifyRecognized(id, text));
+        // 识别在后台线程完成，经 UI 队列推给历史窗口原地刷新（窗口未创建时跳过）。
+        _ingest.Recognized += (id, text) => _queue.TryEnqueue(() => _history?.NotifyRecognized(id, text));
         _clipboard.Captured += clip => Track(StoreClipAsync(clip));
         _tray = new TrayIcon(_message.Handle, settings.Paused);
         // Explorer 崩溃/重启后托盘图标会被系统清空，必须收到 TaskbarCreated 广播后重新添加，
@@ -129,7 +125,8 @@ public sealed class AppHost
         };
         _capture = new CaptureOrchestrator(
             _queue,
-            _overlay,
+            EnsureOverlay,
+            () => _overlay,
             _toast,
             _osd,
             _pipeline,
@@ -137,30 +134,18 @@ public sealed class AppHost
             _ingest,
             _clipboard,
             () => _settings,
-            () => _history.AppWindow.IsVisible || _settingsWindow?.AppWindow.IsVisible == true || _toast.AppWindow.IsVisible,
+            () => _history?.IsOpen == true || _settingsWindow?.AppWindow.IsVisible == true || _toast.AppWindow.IsVisible,
             () =>
             {
-                _history.Dismiss();
+                _history?.Dismiss();
                 _settingsWindow?.Dismiss();
             },
-            record => _history.NotifyInserted(record),
+            record => _history?.NotifyInserted(record),
             RememberImage,
             PinFile,
             PinText,
             OpenAiVision,
             _lifetime.Token);
-        _overlay.CopyTextRequested += text =>
-        {
-            try
-            {
-                _clipboard.SetText(text);
-                _toast.Show("已复制颜色：" + text);
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex);
-            }
-        };
         // 设置的应用器最后创建（依赖上面全部就位）；启动清理任务从此挂到它上面
         _settingsApplier = new SettingsApplier(
             settings,
@@ -169,13 +154,14 @@ public sealed class AppHost
             _osd,
             _hardwareMonitor,
             _clipboard,
-            _history,
+            () => _history,
             _tray,
             _toast,
             Track);
         Track(Task.Run(() => _settingsApplier.PurgeAll(settings.RetentionDays)));
         _trayController = new TrayController(
-            _history,
+            EnsureHistory,
+            () => _history,
             _pins,
             _tray,
             _capture,
@@ -261,11 +247,23 @@ public sealed class AppHost
             Log.Error(error);
         }
 
-        SingleInstance.Listen(() => _queue.TryEnqueue(() =>
+        SingleInstance.Listen(arg => _queue.TryEnqueue(() =>
         {
+            if (!string.IsNullOrWhiteSpace(arg) && File.Exists(arg))
+            {
+                OpenMarkdown(arg);
+                return;
+            }
+
             _toast.Show($"SnapFlow 已在运行中 ({_settings.RegionHotkey} 截图, {_settings.HistoryHotkey} 历史)");
-            _history.Present(PasteTarget.Capture());
+            EnsureHistory().Present(PasteTarget.Capture());
         }));
+        if (!string.IsNullOrWhiteSpace(App.StartupFile) && File.Exists(App.StartupFile))
+        {
+            var initialFile = App.StartupFile;
+            App.StartupFile = null;
+            _queue.TryEnqueue(() => OpenMarkdown(initialFile));
+        }
         Track(Task.Run(CaptureService.Warmup));
         Track(Task.Run(() => _ingest.RefreshLegacyAsync(_lifetime.Token)));
         Log.Info($"SnapFlow ready hwnd={_message.Handle} {_settings.RegionHotkey} {_settings.HistoryHotkey}");
@@ -312,7 +310,7 @@ public sealed class AppHost
     internal DevSessionState CaptureDevSession() => new()
     {
         Settings = _settingsWindow?.AppWindow.IsVisible == true,
-        History = _history.IsOpen,
+        History = _history?.IsOpen == true,
         Vault = _passwordWindow?.IsOpen == true,
     };
 
@@ -336,7 +334,7 @@ public sealed class AppHost
 
         if (state.History)
         {
-            _history.Present(PasteTarget.Capture());
+            EnsureHistory().Present(PasteTarget.Capture());
         }
     }
 #endif
@@ -374,7 +372,7 @@ public sealed class AppHost
         Safe(() => _vaultBridge?.Dispose());
 
         Safe(_pins.CloseAllOnShutdown);
-        Safe(_history.AllowClose);
+        Safe(() => _history?.AllowClose());
         Safe(() => _settingsWindow?.AllowClose());
         Safe(() =>
         {
@@ -388,7 +386,7 @@ public sealed class AppHost
             _markdownWindow?.AllowClose();
             _markdownWindow?.Close();
         });
-        Safe(_overlay.AllowClose);
+        Safe(() => _overlay?.AllowClose());
         Safe(_toast.AllowClose);
         Safe(_toast.Dispose);
 
@@ -450,7 +448,7 @@ public sealed class AppHost
     {
         _store.Clear();
         ClipRow.ClearThumbnails();
-        _history.Reload();
+        _history?.Reload();
     }
 
     public void SetPaused(bool paused) => _settingsApplier.SetPaused(paused);
@@ -547,7 +545,7 @@ public sealed class AppHost
 
     private async Task ApplyAsync(ClipRow row, bool paste, bool pathOnly, bool plain)
     {
-        var target = _history.PasteTarget;
+        var target = _history?.PasteTarget ?? PasteTarget.Capture();
         NativeMethods.AllowSetForegroundWindow(Environment.ProcessId);
         try
         {
@@ -620,7 +618,7 @@ public sealed class AppHost
             return;
         }
 
-        _history.Dismiss();
+        _history?.Dismiss();
         if (!paste)
         {
             _toast.Show(pathOnly ? "已复制路径" : "已复制，可手动粘贴");
@@ -642,13 +640,13 @@ public sealed class AppHost
                 Track(_capture.CaptureAsync(foreground, 0));
                 break;
             case 2:
-                if (_history.IsOpen)
+                if (_history?.IsOpen == true)
                 {
                     _history.Dismiss();
                 }
                 else
                 {
-                    _history.Present(foreground);
+                    EnsureHistory().Present(foreground);
                 }
                 break;
             case 3:
@@ -679,7 +677,7 @@ public sealed class AppHost
                 _queue.TryEnqueue(() => RememberImage(recognizedId, recognized));
             }
 
-            _queue.TryEnqueue(() => _history.NotifyInserted(added));
+            _queue.TryEnqueue(() => _history?.NotifyInserted(added));
         }
         catch (Exception ex)
         {
@@ -694,7 +692,7 @@ public sealed class AppHost
     public void OpenAiVision(byte[] png, string? prompt = null)
     {
         _aiVisionWindow ??= new AiVisionWindow(this);
-        _aiVisionWindow.Analyze(png, prompt);
+        Track(_aiVisionWindow.AnalyzeAsync(png, prompt));
     }
 
     public void ShowSettings(string? error = null)
@@ -709,16 +707,78 @@ public sealed class AppHost
         _markdownWindow.Present(path);
     }
 
-    /// <summary>记下最近编辑的笔记，下次按热键直接接着打开。</summary>
+    /// <summary>把一段文本（如 AI 视觉结果）以新笔记草稿方式打开在 Markdown 窗口里。</summary>
+    public void OpenMarkdownDraft(string content, string? suggestedTitle = null)
+    {
+        _markdownWindow ??= new MarkdownWindow(this);
+        _markdownWindow.PresentDraft(content, suggestedTitle);
+    }
+
+    /// <summary>记下最近编辑的笔记，下次按热键直接接着打开并加入最近列表。</summary>
     public void RememberMarkdownPath(string path)
     {
-        if (string.Equals(_settings.LastMarkdownPath, path, StringComparison.OrdinalIgnoreCase))
+        var changed = !string.Equals(_settings.LastMarkdownPath, path, StringComparison.OrdinalIgnoreCase);
+        _settings.LastMarkdownPath = path;
+
+        var recent = _settings.RecentMarkdown ??= [];
+        var existingIndex = recent.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        if (existingIndex != 0)
+        {
+            if (existingIndex > 0)
+            {
+                recent.RemoveAt(existingIndex);
+            }
+
+            recent.Insert(0, path);
+            if (recent.Count > 10)
+            {
+                recent.RemoveRange(10, recent.Count - 10);
+            }
+
+            changed = true;
+        }
+
+        if (changed)
+        {
+            _settingsApplier.Save();
+        }
+    }
+
+    public void ClearRecentMarkdown()
+    {
+        if (_settings.RecentMarkdown.Count == 0)
         {
             return;
         }
 
-        _settings.LastMarkdownPath = path;
+        _settings.RecentMarkdown.Clear();
         _settingsApplier.Save();
+    }
+
+    private HistoryWindow EnsureHistory() => _history ??= new HistoryWindow(this);
+
+    private OverlayWindow EnsureOverlay()
+    {
+        if (_overlay != null)
+        {
+            return _overlay;
+        }
+
+        var overlay = new OverlayWindow();
+        overlay.CopyTextRequested += text =>
+        {
+            try
+            {
+                _clipboard.SetText(text);
+                _toast.Show("已复制颜色：" + text);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex);
+            }
+        };
+        _overlay = overlay;
+        return overlay;
     }
 
     /// <summary>唤出/隐藏密码库主窗口（热键 Alt+P、托盘菜单入口）。</summary>
@@ -782,7 +842,7 @@ public sealed class AppHost
                     {
                         if (!_shuttingDown)
                         {
-                            _history.NotifyPurged();
+                            _history?.NotifyPurged();
                         }
                     });
                 }

@@ -12,7 +12,7 @@ internal sealed class SettingsApplier
     private readonly OsdWindow _osd;
     private readonly HardwareMonitorService _hardwareMonitor;
     private readonly ClipboardService _clipboard;
-    private readonly HistoryWindow _history;
+    private readonly Func<HistoryWindow?> _peekHistory;
     private readonly TrayIcon _tray;
     private readonly IToastSink _toast;
     private readonly Action<Task> _track;
@@ -25,7 +25,7 @@ internal sealed class SettingsApplier
         OsdWindow osd,
         HardwareMonitorService hardwareMonitor,
         ClipboardService clipboard,
-        HistoryWindow history,
+        Func<HistoryWindow?> peekHistory,
         TrayIcon tray,
         IToastSink toast,
         Action<Task> track)
@@ -36,7 +36,7 @@ internal sealed class SettingsApplier
         _osd = osd;
         _hardwareMonitor = hardwareMonitor;
         _clipboard = clipboard;
-        _history = history;
+        _peekHistory = peekHistory;
         _tray = tray;
         _toast = toast;
         _track = track;
@@ -110,7 +110,7 @@ internal sealed class SettingsApplier
             // 只有保留天数真的变了才清理，避免「改个开关就触发全库 Purge」。
             _track(Task.Run(() => PurgeAll(next.RetentionDays)));
         }
-        _history.SetPaused(next.Paused);
+        _peekHistory()?.SetPaused(next.Paused);
         _tray.UpdateTip(next.Paused);
         return null;
     }
@@ -176,7 +176,7 @@ internal sealed class SettingsApplier
         _current.Paused = paused;
         _clipboard.Paused = paused;
         Save();
-        _history.SetPaused(paused);
+        _peekHistory()?.SetPaused(paused);
         _tray.UpdateTip(paused);
         _toast.Show(paused ? "已暂停剪贴板记录" : "已恢复剪贴板记录");
     }

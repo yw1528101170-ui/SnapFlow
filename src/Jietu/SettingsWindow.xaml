@@ -1181,6 +1181,46 @@
                             </Border>
                         </StackPanel>
 
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="维护与支持" Style="{StaticResource SettingsGroupLabelStyle}"/>
+                            <Border Style="{StaticResource SettingsCardStyle}">
+                                <StackPanel>
+                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                        <Border Style="{StaticResource RowTileBlueStyle}">
+                                            <FontIcon Glyph="&#xE895;" FontSize="12" Foreground="{ThemeResource RowGlyphBlueBrush}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="检查版本更新" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                            <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingsRowHintStyle}"
+                                                       Text="从 GitHub Releases 查询最新版本"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Button x:Name="OpenReleaseButton" Content="前往下载" Click="OnOpenReleasePage"
+                                                    Visibility="Collapsed"
+                                                    Style="{StaticResource QuietButtonStyle}" FontSize="11.5"/>
+                                            <Button x:Name="CheckUpdateButton" Content="检查更新" Click="OnCheckUpdate"
+                                                    Style="{StaticResource QuietButtonStyle}" FontSize="11.5"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <Rectangle Style="{StaticResource SettingsDividerStyle}"/>
+                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                        <Border Style="{StaticResource RowTileTealStyle}">
+                                            <FontIcon Glyph="&#xE9F9;" FontSize="12" Foreground="{ThemeResource RowGlyphTealBrush}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="导出诊断包" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
+                                                       Text="打包运行日志、系统信息与脱敏设置（自动隐藏 API 密钥）"/>
+                                        </StackPanel>
+                                        <Button x:Name="ExportDiagButton" Grid.Column="2" Content="导出…" Click="OnExportDiagnostics"
+                                                Style="{StaticResource QuietButtonStyle}" FontSize="11.5" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
                         <Border Style="{StaticResource SettingsNoteStyle}" Margin="0">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                                 <FontIcon Glyph="&#xE72E;" FontSize="12" Foreground="{ThemeResource SnapFlowAccentBrush}"

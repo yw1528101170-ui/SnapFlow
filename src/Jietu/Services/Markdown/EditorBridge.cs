@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 
@@ -23,8 +24,9 @@ internal sealed class EditorBridge
     /// <summary>当前文档所在目录：笔记里的相对路径图片（<c>![](img/a.png)</c>）靠它解析到磁盘。</summary>
     private string? _documentFolder;
 
-    /// <summary>等待页面回传全文的调用方（同一时刻只保留一个，后来的顶掉前一个）。</summary>
+    /// <summary>等待页面回传全文/渲染 HTML 的调用方（同一时刻只保留一个，后来的顶掉前一个）。</summary>
     private TaskCompletionSource<string>? _textWaiter;
+    private TaskCompletionSource<string>? _htmlWaiter;
 
     public EditorBridge(WebView2 view)
     {
@@ -56,8 +58,14 @@ internal sealed class EditorBridge
     /// <summary>页面内按 F8/F9 切换了专注 / 大纲：宿主按钮要跟着改状态，否则两处会打架。</summary>
     public event Action<string>? UiStateChanged;
 
+    /// <summary>用户粘贴或拖入图片：由宿主落盘并回插相对路径链接。</summary>
+    public event Action<string, byte[]>? ImagePasteRequested;
+
     /// <summary>WebView2 的用户数据目录：放在数据目录下，避免绿色版在 exe 旁边生成 EBWebView。</summary>
     private static string UserDataFolder => Path.Combine(AppPaths.Root, "webview");
+
+    /// <summary>未命名草稿的图片临时宿主目录（img/ 相对路径映射到这里）。</summary>
+    internal static string DraftImageHostFolder => Path.Combine(AppPaths.Root, "markdown-draft");
 
     public bool IsReady => _ready;
 
@@ -181,6 +189,53 @@ internal sealed class EditorBridge
         Post("setTheme", dark ? "dark" : "light");
     }
 
+    public void InsertMarkdown(string markdown)
+    {
+        if (string.IsNullOrEmpty(markdown))
+        {
+            return;
+        }
+
+        Post("insertMarkdown", markdown);
+    }
+
+    /// <summary>窗口长时间隐藏且无未保存更改时挂起浏览器渲染进程，释放后台内存。</summary>
+    public async Task<bool> TrySuspendAsync()
+    {
+        try
+        {
+            var core = _view.CoreWebView2;
+            if (core is null || core.IsSuspended)
+            {
+                return false;
+            }
+
+            return await core.TrySuspendAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Info("挂起 Markdown WebView2 失败：" + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>窗口重新唤出时确保渲染进程处于唤醒状态。</summary>
+    public void ResumeIfSuspended()
+    {
+        try
+        {
+            var core = _view.CoreWebView2;
+            if (core is { IsSuspended: true })
+            {
+                core.Resume();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Info("唤醒 Markdown WebView2 失败：" + ex.Message);
+        }
+    }
+
     /// <summary>
     /// 向页面要一次"此刻的全文"。
     ///
@@ -189,22 +244,72 @@ internal sealed class EditorBridge
     /// 页面在 <paramref name="timeoutMs"/> 内没回应就返回 null，调用方拿内存里的文本兜底：
     /// 等不到回应只该退化成"可能少最后几个字"，绝不该让保存卡住。
     /// </summary>
-    public async Task<string?> RequestTextAsync(int timeoutMs = 600)
+    public Task<string?> RequestTextAsync(int timeoutMs = 600)
     {
         if (!_ready)
         {
-            return null;
+            return Task.FromResult<string?>(null);
         }
 
+        var waiter = BeginWaiter(ref _textWaiter, "getText");
+        return AwaitWaiterAsync(waiter, () => Interlocked.CompareExchange(ref _textWaiter, null, waiter), timeoutMs);
+    }
+
+    public Task<string?> RequestHtmlAsync(int timeoutMs = 1000)
+    {
+        if (!_ready)
+        {
+            return Task.FromResult<string?>(null);
+        }
+
+        var waiter = BeginWaiter(ref _htmlWaiter, "getHtml");
+        return AwaitWaiterAsync(waiter, () => Interlocked.CompareExchange(ref _htmlWaiter, null, waiter), timeoutMs);
+    }
+
+    public async Task<bool> ExportPdfAsync(string pdfPath)
+    {
+        if (!_ready)
+        {
+            return false;
+        }
+
+        try
+        {
+            ResumeIfSuspended();
+            var core = _view.CoreWebView2;
+            if (core is null)
+            {
+                return false;
+            }
+
+            var printSettings = core.Environment.CreatePrintSettings();
+            printSettings.ShouldPrintHeaderAndFooter = false;
+            printSettings.ShouldPrintBackgrounds = false;
+            return await core.PrintToPdfAsync(pdfPath, printSettings);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("导出 Markdown PDF 失败：" + ex.Message);
+            return false;
+        }
+    }
+
+    private TaskCompletionSource<string> BeginWaiter(ref TaskCompletionSource<string>? slot, string command)
+    {
         var waiter = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var previous = Interlocked.Exchange(ref _textWaiter, waiter);
+        var previous = Interlocked.Exchange(ref slot, waiter);
         previous?.TrySetCanceled();
+        Post(command);
+        return waiter;
+    }
 
-        Post("getText");
-
+    private static async Task<string?> AwaitWaiterAsync(
+        TaskCompletionSource<string> waiter,
+        Action clearIfSame,
+        int timeoutMs)
+    {
         var completed = await Task.WhenAny(waiter.Task, Task.Delay(timeoutMs));
-        Interlocked.CompareExchange(ref _textWaiter, null, waiter);
-
+        clearIfSame();
         return completed == waiter.Task && waiter.Task.IsCompletedSuccessfully ? waiter.Task.Result : null;
     }
 
@@ -219,7 +324,13 @@ internal sealed class EditorBridge
 
         try
         {
-            _view.CoreWebView2?.PostWebMessageAsString(EditorWire.Serialize(type, payload));
+            var core = _view.CoreWebView2;
+            if (core is { IsSuspended: true })
+            {
+                core.Resume();
+            }
+
+            core?.PostWebMessageAsString(EditorWire.Serialize(type, payload));
         }
         catch (Exception ex)
         {
@@ -231,8 +342,9 @@ internal sealed class EditorBridge
     /// <summary>窗口关闭前解绑，避免 WebView2 生命周期比事件处理长导致回调打到已关闭的窗口。</summary>
     public void Detach()
     {
-        // 解绑后不会再有回调，正在等全文的调用方要立刻放行，不能干等超时。
+        // 解绑后不会再有回调，正在等全文/HTML 的调用方要立刻放行，不能干等超时。
         Interlocked.Exchange(ref _textWaiter, null)?.TrySetCanceled();
+        Interlocked.Exchange(ref _htmlWaiter, null)?.TrySetCanceled();
         try
         {
             var core = _view.CoreWebView2;
@@ -310,8 +422,16 @@ internal sealed class EditorBridge
                 Interlocked.Exchange(ref _textWaiter, null)?.TrySetResult(message.Payload);
                 break;
 
+            case "html":
+                Interlocked.Exchange(ref _htmlWaiter, null)?.TrySetResult(message.Payload);
+                break;
+
             case "uiState":
                 UiStateChanged?.Invoke(message.Payload);
+                break;
+
+            case "pasteImage":
+                HandlePasteImage(message.Payload);
                 break;
 
             default:
@@ -319,6 +439,38 @@ internal sealed class EditorBridge
                 var brief = message.Payload is { Length: > 1500 } ? message.Payload[..1500] : message.Payload;
                 Log.Info("Markdown 编辑器发来未知消息类型：" + message.Type + " → " + brief);
                 break;
+        }
+    }
+
+    private void HandlePasteImage(string payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            var root = doc.RootElement;
+            var name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "image.png" : "image.png";
+            var data = root.TryGetProperty("data", out var dataEl) ? dataEl.GetString() : null;
+            if (string.IsNullOrWhiteSpace(data) || data.Length > 28 * 1024 * 1024)
+            {
+                return;
+            }
+
+            var bytes = Convert.FromBase64String(data);
+            if (bytes.Length == 0 || bytes.Length > MarkdownFileStore.MaxPastedImageBytes)
+            {
+                return;
+            }
+
+            ImagePasteRequested?.Invoke(name, bytes);
+        }
+        catch (Exception ex)
+        {
+            Log.Info("解析粘贴图片失败：" + ex.Message);
         }
     }
 
@@ -350,11 +502,8 @@ internal sealed class EditorBridge
     /// </summary>
     private void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
-        var folder = _documentFolder;
-        if (string.IsNullOrEmpty(folder))
-        {
-            return;
-        }
+        var isDraft = string.IsNullOrEmpty(_documentFolder);
+        var folder = isDraft ? DraftImageHostFolder : _documentFolder!;
 
         string relative;
         try
@@ -376,6 +525,12 @@ internal sealed class EditorBridge
         }
 
         if (relative.Length == 0 || relative.Contains('\0'))
+        {
+            return;
+        }
+
+        // 未命名笔记仅允许从草稿 img/ 目录加载图片，避免读取草稿根目录的元数据文件。
+        if (isDraft && !relative.StartsWith("img/", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }

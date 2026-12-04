@@ -4,29 +4,63 @@
     <meta charset="utf-8">
     <style>
         :root { color-scheme: light dark; }
-        body { width: 320px; margin: 0; font: 12.5px/1.5 system-ui, sans-serif; padding: 10px; }
+        body { width: 336px; margin: 0; font: 12.5px/1.5 system-ui, sans-serif; padding: 10px; }
         header { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-weight: 600; }
         #dot { width: 8px; height: 8px; border-radius: 50%; background: #98a2b3; }
         #dot.ok { background: #22c55e; } #dot.warn { background: #f59e0b; } #dot.err { background: #ef4444; }
+        .hdr-spacer { flex: 1; }
+        .hdr-btn { border: 0; border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 11.5px;
+                   background: rgba(127,127,127,.16); }
         .entry { display: flex; align-items: center; justify-content: space-between; gap: 6px;
-                 padding: 7px 9px; border-radius: 7px; cursor: pointer; }
+                 padding: 7px 9px; border-radius: 7px; }
         .entry:hover { background: rgba(127,127,127,.15); }
+        .entry-actions { display: flex; align-items: center; gap: 4px; flex: none; }
         .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .sub { color: #888; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .totp-row { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px;
+                    font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #2d6efa; }
+        .totp-ttl { color: #888; font-size: 10.5px; }
+        .totp-copy { border: 0; border-radius: 5px; padding: 1px 6px; cursor: pointer; font-size: 10.5px;
+                     background: rgba(45,110,250,.14); color: #2d6efa; }
         .fill-btn { flex: none; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer;
                     background: #2d6efa; color: #fff; font-size: 11.5px; }
         .hint { color: #888; padding: 6px 2px; }
         .hint code { font-size: 11px; }
         .gen { display: flex; gap: 6px; margin-top: 8px; }
-        .gen input { flex: 1; font-family: monospace; font-size: 11px; padding: 3px 6px; }
+        .gen input { flex: 1; font-family: monospace; font-size: 11px; padding: 3px 6px; min-width: 0; }
         .gen button, .gen select { border: 0; border-radius: 6px; padding: 4px 9px; cursor: pointer;
                                   background: rgba(127,127,127,.2); }
+        .save-panel { margin-top: 8px; padding: 8px; border-radius: 7px; background: rgba(127,127,127,.10);
+                      display: flex; flex-direction: column; gap: 6px; }
+        .save-panel[hidden] { display: none; }
+        .save-panel input { font-size: 11.5px; padding: 4px 6px; border-radius: 5px;
+                            border: 1px solid rgba(127,127,127,.3); background: transparent; }
+        .save-actions { display: flex; gap: 6px; justify-content: flex-end; }
+        .save-actions button { border: 0; border-radius: 6px; padding: 4px 9px; cursor: pointer; font-size: 11.5px;
+                               background: rgba(127,127,127,.2); }
+        .save-actions .primary { background: #2d6efa; color: #fff; }
         .empty { padding: 14px 2px; color: #888; text-align: center; }
     </style>
 </head>
 <body>
-    <header><span id="dot"></span><span>SnapFlow 密码库</span><span id="status" style="font-weight:400;color:#888"></span></header>
+    <header>
+        <span id="dot"></span>
+        <span>SnapFlow 密码库</span>
+        <span id="status" style="font-weight:400;color:#888"></span>
+        <span class="hdr-spacer"></span>
+        <button id="toggleSave" class="hdr-btn" title="保存当前页面账号到密码库">+ 保存</button>
+    </header>
     <div id="list" class="empty">读取中…</div>
+    <div id="savePanel" class="save-panel" hidden>
+        <input id="saveTitle" placeholder="标题（如 github.com）">
+        <input id="saveUser" placeholder="用户名 / 邮箱">
+        <input id="savePass" type="password" placeholder="密码">
+        <div class="save-actions">
+            <button id="readFormBtn" type="button">读取页面</button>
+            <button id="useGenBtn" type="button">填入生成密码</button>
+            <button id="saveSubmitBtn" type="button" class="primary">保存到库</button>
+        </div>
+    </div>
     <div class="gen">
         <select id="genKind">
             <option value="random">随机密码 16 位</option>

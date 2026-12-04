@@ -382,4 +382,42 @@ public sealed class MarkdownFileStoreTests : IDisposable
     {
         Assert.Equal(0, MarkdownFileStore.PruneDrafts(TimeSpan.FromDays(30), Path.Combine(_root, "不存在的目录")));
     }
+
+    [Fact]
+    public void SavePastedImage_WritesUnderImgFolderAndReturnsRelativeLink()
+    {
+        var bytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4 };
+        var rel = MarkdownFileStore.SavePastedImage(_root, "shot.JPG", bytes);
+
+        Assert.NotNull(rel);
+        Assert.StartsWith("img/img-", rel);
+        Assert.EndsWith(".jpg", rel);
+        var full = Path.Combine(_root, rel.Replace('/', Path.DirectorySeparatorChar));
+        Assert.True(File.Exists(full));
+        Assert.Equal(bytes, File.ReadAllBytes(full));
+    }
+
+    [Fact]
+    public void SavePastedImage_FallsBackToPngForUnknownExtension()
+    {
+        var rel = MarkdownFileStore.SavePastedImage(_root, "clipboard.exe", [1, 2, 3]);
+
+        Assert.NotNull(rel);
+        Assert.EndsWith(".png", rel);
+    }
+
+    [Fact]
+    public void MigrateDraftImages_MovesReferencedImagesIntoTargetDocFolder()
+    {
+        var rel = MarkdownFileStore.SavePastedImage(_draftRoot, "clip.png", [10, 20, 30])!;
+        var fileName = Path.GetFileName(rel);
+        var targetDocDir = Path.Combine(_root, "notes");
+        Directory.CreateDirectory(targetDocDir);
+
+        var moved = MarkdownFileStore.MigrateDraftImages(_draftRoot, targetDocDir, $"示例\n![]({rel})\n");
+
+        Assert.Equal(1, moved);
+        Assert.False(File.Exists(Path.Combine(_draftRoot, "img", fileName)));
+        Assert.True(File.Exists(Path.Combine(targetDocDir, "img", fileName)));
+    }
 }

@@ -93,6 +93,9 @@ internal static class MarkdownFileStore
     /// <summary>硬上限：再大就不读，直接拒绝——避免有人误开 100 MB 的日志文件把内存顶爆。</summary>
     private const long MaxReadBytes = 32L * 1024 * 1024;
 
+    /// <summary>粘贴/拖入单张图片的大小上限。</summary>
+    public const int MaxPastedImageBytes = 20 * 1024 * 1024;
+
     /// <summary>Windows 传统路径上限（不含 \\?\ 前缀）。超了给明确提示，不静默失败。</summary>
     private const int MaxPathLength = 259;
 
@@ -595,6 +598,104 @@ internal static class MarkdownFileStore
         }
 
         return list;
+    }
+
+    // ── 图片落盘与草稿迁移 ────────────────────────────────────────────────
+
+    private static readonly HashSet<string> AllowedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+    };
+
+    /// <summary>
+    /// 把粘贴/拖入的图片写入目标文件夹下的 <c>img/</c> 子目录，返回相对路径（<c>img/xxx.png</c>）。
+    /// </summary>
+    public static string? SavePastedImage(string targetFolder, string? originalName, byte[] bytes)
+    {
+        if (string.IsNullOrWhiteSpace(targetFolder) || bytes.Length == 0 || bytes.Length > MaxPastedImageBytes)
+        {
+            return null;
+        }
+
+        var ext = Path.GetExtension(originalName ?? string.Empty);
+        if (string.IsNullOrEmpty(ext) || !AllowedImageExtensions.Contains(ext))
+        {
+            ext = ".png";
+        }
+        else
+        {
+            ext = ext.ToLowerInvariant();
+        }
+
+        var imgDir = Path.Combine(targetFolder, "img");
+        Directory.CreateDirectory(imgDir);
+
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string fileName;
+        string fullPath;
+        for (var attempt = 0; ; attempt++)
+        {
+            var suffix = Convert.ToHexString(RandomNumberGenerator.GetBytes(2)).ToLowerInvariant();
+            fileName = attempt == 0 ? $"img-{stamp}-{suffix}{ext}" : $"img-{stamp}-{suffix}-{attempt}{ext}";
+            fullPath = Path.Combine(imgDir, fileName);
+            if (!File.Exists(fullPath))
+            {
+                break;
+            }
+        }
+
+        File.WriteAllBytes(fullPath, bytes);
+        return "img/" + fileName;
+    }
+
+    /// <summary>
+    /// 未命名笔记另存到真实目录后，把正文里引用的草稿图片（<c>img/xxx</c>）搬到目标文档同级的 <c>img/</c>。
+    /// </summary>
+    public static int MigrateDraftImages(string draftFolder, string targetDocFolder, string markdownText)
+    {
+        if (string.IsNullOrWhiteSpace(draftFolder) || string.IsNullOrWhiteSpace(targetDocFolder) || string.IsNullOrEmpty(markdownText))
+        {
+            return 0;
+        }
+
+        var sourceDir = Path.Combine(draftFolder, "img");
+        if (!Directory.Exists(sourceDir))
+        {
+            return 0;
+        }
+
+        var moved = 0;
+        var matches = System.Text.RegularExpressions.Regex.Matches(markdownText, @"img/([A-Za-z0-9._-]+)");
+        if (matches.Count == 0)
+        {
+            return 0;
+        }
+
+        var targetDir = Path.Combine(targetDocFolder, "img");
+        foreach (System.Text.RegularExpressions.Match m in matches)
+        {
+            var name = m.Groups[1].Value;
+            if (string.IsNullOrEmpty(name) || name.Contains("..", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var src = Path.Combine(sourceDir, name);
+            if (!File.Exists(src))
+            {
+                continue;
+            }
+
+            Directory.CreateDirectory(targetDir);
+            var dst = Path.Combine(targetDir, name);
+            if (!File.Exists(dst))
+            {
+                File.Move(src, dst);
+                moved++;
+            }
+        }
+
+        return moved;
     }
 
     // ── 文件指纹（外部修改冲突检测）────────────────────────────────────────

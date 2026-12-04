@@ -16,4 +16,41 @@ public sealed class VaultBridgeProtocolTests
     {
         Assert.Equal(expected, VaultBridgeProtocol.UrlMatches(entryUrl, requestUrl));
     }
+
+    [Fact]
+    public void ToBridgeLogin_IncludesLiveTotpWhenConfigured()
+    {
+        var at = DateTimeOffset.FromUnixTimeSeconds(59);
+        var entry = new VaultEntry
+        {
+            Title = "GitHub",
+            Username = "alice",
+            Password = "pw",
+            Url = "https://github.com",
+            TotpSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", // RFC 6238 SHA1 测试密钥 ("12345678901234567890")
+        };
+
+        var login = VaultBridge.ToBridgeLogin(entry, at);
+
+        Assert.Equal("94287082"[^6..], login.TotpCode);
+        Assert.Equal(1, login.TotpRemainingSeconds);
+    }
+
+    [Fact]
+    public void ToBridgeLogin_WithoutTotp_LeavesTotpNull()
+    {
+        var entry = new VaultEntry
+        {
+            Title = "Example",
+            Username = "bob",
+            Password = "pw",
+            Url = "https://example.com",
+            TotpSecret = "",
+        };
+
+        var login = VaultBridge.ToBridgeLogin(entry);
+
+        Assert.Null(login.TotpCode);
+        Assert.Null(login.TotpRemainingSeconds);
+    }
 }

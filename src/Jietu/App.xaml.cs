@@ -8,6 +8,11 @@ public partial class App : Application
     private AppHost? _host;
 
     /// <summary>
+    /// 命令行传入的待打开笔记路径（在主消息循环启动后由 AppHost 打开）。
+    /// </summary>
+    internal static string? StartupFile { get; set; }
+
+    /// <summary>
     /// 应用级消息窗口（WTS 锁屏 / 电源广播从这里来）。VaultSession 构造时晚于
     /// AppHost 的消息窗口创建，通过这个静态桥接订阅「锁屏/睡眠立即锁定」。
     /// </summary>

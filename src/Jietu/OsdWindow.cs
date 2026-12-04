@@ -20,11 +20,17 @@ public sealed class OsdWindow : IDisposable
     private const float ValueFrameIntervalMs = 33f;
 
     /// <summary>
-    /// 顶部居中停靠时的「待机轮询」间隔：静止后仍以 20Hz 调一次 GetCursorPos 判断悬停，
+    /// 顶部居中停靠时的「近区待机轮询」间隔：静止后在顶部热区附近以 20Hz 检测悬停，
     /// 否则帧循环一停表就再也没有机会发现鼠标上来了（穿透窗口收不到任何鼠标消息）。
-    /// 50ms 与 dt 上限 0.05s 对齐，滞回时长不会因为停表被拉长。
     /// </summary>
     private const float HoverPollIntervalMs = 50f;
+
+    /// <summary>
+    /// 光标远离顶部热区且胶囊已收起时的低频待机间隔（~6Hz）：
+    /// 降低后台定时唤醒频率；光标进入顶部热区附近立即切回 50ms。
+    /// </summary>
+    private const float IdleFarHoverPollIntervalMs = 160f;
+    private const int HoverWakeBandPx = 96;
 
     /// <summary>顶部居中：鼠标在胶囊上停留多久才展开（避免扫过顶部就弹开）。</summary>
     private const float HoverExpandSeconds = 0.12f;
@@ -75,6 +81,7 @@ public sealed class OsdWindow : IDisposable
     private int _cardW;
     private int _cardH;
     private bool _cardValid;
+    private bool _cursorNearCard;
 
     // 液态玻璃：卡面来自「OSD 背后那块桌面」的实时取景。玻璃是重磨砂，不需要高刷，
     // 按 GlassRefreshMs 间隔重抓即可，中间几帧直接拉伸上一张。
@@ -441,9 +448,10 @@ public sealed class OsdWindow : IDisposable
             // 没有「真正静止」：待机也要留着低频轮询，否则悬停永远触发不了
             bool hoverWatching = _enabled && !_hiddenByCapture;
 
-            // 形体或数值还在动 → 60fps；都静止时待机只要 20Hz 轮询就够
+            // 形体或数值还在动 → 60fps；静止时若鼠标远离顶部热区且已收起，降频到 ~6Hz 省电
+            float idlePoll = _cursorNearCard || _expandTarget > 0f ? HoverPollIntervalMs : IdleFarHoverPollIntervalMs;
             SetFrameInterval(settled && expandSettled && !valuesMoving
-                ? (hoverWatching ? HoverPollIntervalMs : ValueFrameIntervalMs)
+                ? (hoverWatching ? idlePoll : ValueFrameIntervalMs)
                 : FrameIntervalMs);
 
             if (settled && expandSettled && !valuesMoving && !hoverWatching)
@@ -626,13 +634,19 @@ public sealed class OsdWindow : IDisposable
         if (_enabled && _cardValid)
         {
             bool inside = false;
+            bool near = false;
             if (NativeMethods.GetCursorPos(out var pt))
             {
                 inside = pt.X >= _cardX - HoverInflatePx
                     && pt.X <= _cardX + _cardW + HoverInflatePx
                     && pt.Y >= _cardY - HoverInflatePx
                     && pt.Y <= _cardY + _cardH + HoverInflatePx;
+                near = inside || (pt.X >= _cardX - HoverWakeBandPx
+                    && pt.X <= _cardX + _cardW + HoverWakeBandPx
+                    && pt.Y <= _cardY + _cardH + HoverWakeBandPx);
             }
+
+            _cursorNearCard = near;
 
             if (inside)
             {

@@ -11,7 +11,8 @@ namespace Jietu;
 internal sealed class CaptureOrchestrator
 {
     private readonly DispatcherQueue _queue;
-    private readonly OverlayWindow _overlay;
+    private readonly Func<OverlayWindow> _getOverlay;
+    private readonly Func<OverlayWindow?> _peekOverlay;
     private readonly ToastWindow _toast;
     private readonly OsdWindow _osd;
     private readonly PostCapturePipeline _pipeline;
@@ -34,7 +35,8 @@ internal sealed class CaptureOrchestrator
 
     public CaptureOrchestrator(
         DispatcherQueue queue,
-        OverlayWindow overlay,
+        Func<OverlayWindow> getOverlay,
+        Func<OverlayWindow?> peekOverlay,
         ToastWindow toast,
         OsdWindow osd,
         PostCapturePipeline pipeline,
@@ -52,7 +54,8 @@ internal sealed class CaptureOrchestrator
         CancellationToken lifetime)
     {
         _queue = queue;
-        _overlay = overlay;
+        _getOverlay = getOverlay;
+        _peekOverlay = peekOverlay;
         _toast = toast;
         _osd = osd;
         _pipeline = pipeline;
@@ -147,7 +150,7 @@ internal sealed class CaptureOrchestrator
         }
 
         var settle = _anySurfaceVisible() || osdHide;
-        _overlay.CancelPick();
+        _peekOverlay()?.CancelPick();
         _dismissSurfaces();
         // Toast 的隐藏是 300~500ms 的退场动画；必须等它真正隐藏，否则会被合成进截图。
         // ToastWindow 同时设置了 WDA_EXCLUDEFROMCAPTURE 作为双保险。
@@ -195,7 +198,7 @@ internal sealed class CaptureOrchestrator
 
             var captured = frame.Value;
             frame = null;
-            var image = await _overlay.PickAsync(captured.Bitmap, captured.Pixels, monitor);
+            var image = await _getOverlay().PickAsync(captured.Bitmap, captured.Pixels, monitor);
             if (generation != _captureGeneration || image == null)
             {
                 return;

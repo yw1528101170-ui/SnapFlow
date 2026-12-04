@@ -187,6 +187,8 @@ public static class SettingsService
         settings.VaultLockMinutes = Math.Clamp(settings.VaultLockMinutes, 0, 480);
 
         settings.SaveFolder ??= "";
+        settings.LastMarkdownPath ??= "";
+        settings.RecentMarkdown = NormalizeRecentPaths(settings.RecentMarkdown, 10);
         settings.IgnoredProcesses = ProcessNames.Normalize(settings.IgnoredProcesses);
         settings.OsdDisplay = NormalizeOsdDisplay(settings.OsdDisplay);
         settings.MultiMonitorCaptureMode = NormalizeCaptureMode(settings.MultiMonitorCaptureMode);
@@ -207,6 +209,33 @@ public static class SettingsService
 
         settings.AiApiKey ??= "";
         settings.RetentionDays = Math.Clamp(settings.RetentionDays, 1, 3650);
+    }
+
+    private static List<string> NormalizeRecentPaths(List<string>? raw, int max)
+    {
+        if (raw is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        var result = new List<string>(Math.Min(raw.Count, max));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in raw)
+        {
+            var trimmed = item?.Trim();
+            if (string.IsNullOrEmpty(trimmed) || !seen.Add(trimmed))
+            {
+                continue;
+            }
+
+            result.Add(trimmed);
+            if (result.Count >= max)
+            {
+                break;
+            }
+        }
+
+        return result;
     }
 
     private static string NormalizeOsdDisplay(string? value)

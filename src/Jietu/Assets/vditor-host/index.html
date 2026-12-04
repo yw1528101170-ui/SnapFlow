@@ -1602,6 +1602,32 @@
     }
   }
 
+  function handleImageFiles(files) {
+    if (!files || !files.length || typeof FileReader !== "function") { return; }
+    for (var i = 0; i < files.length; i++) {
+      (function (file) {
+        if (!file) { return; }
+        if (file.type && file.type.indexOf("image/") !== 0) { return; }
+        if (file.size > 20 * 1024 * 1024) {
+          post("error", "粘贴的图片超过 20 MB 上限，未插入。");
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () {
+          var res = String(reader.result || "");
+          var comma = res.indexOf(",");
+          var b64 = comma >= 0 ? res.slice(comma + 1) : res;
+          if (!b64) { return; }
+          post("pasteImage", JSON.stringify({
+            name: file.name || "image.png",
+            data: b64
+          }));
+        };
+        reader.readAsDataURL(file);
+      })(files[i]);
+    }
+  }
+
   try {
     editor = new Vditor("host", {
       mode: MODE,
@@ -1613,6 +1639,13 @@
       height: "100%",
       cache: { enable: false },
       counter: { enable: true },
+      upload: {
+        accept: "image/*",
+        handler: function (files) {
+          handleImageFiles(files);
+          return null;
+        }
+      },
       toolbar: [
         "headings", "bold", "italic", "|",
         "list", "ordered-list", "quote", "|",
@@ -1866,10 +1899,27 @@
         if (el) { el.scrollTop = 0; }
         updateProgress();
       }, 0);
+    } else if (msg.type === "insertMarkdown") {
+      if (editor && msg.payload) {
+        if (readingMode) { enterEdit(); }
+        if (typeof editor.insertValue === "function") {
+          editor.insertValue(msg.payload, true);
+        }
+        flushChange(true);
+      }
     } else if (msg.type === "getText") {
       // 宿主保存前要一次"此刻的全文"，这里连节流窗口里的改动一起推出去。
       flushChange();
       post("text", editor ? editor.getValue() : "");
+    } else if (msg.type === "getHtml") {
+      var host = document.querySelector(".vditor-ir .vditor-reset");
+      if (!host) { post("html", ""); return; }
+      var clone = host.cloneNode(true);
+      var markers = clone.querySelectorAll ? clone.querySelectorAll(".vditor-ir__marker") : [];
+      for (var mi = 0; mi < markers.length; mi++) {
+        if (markers[mi].parentNode) { markers[mi].parentNode.removeChild(markers[mi]); }
+      }
+      post("html", clone.innerHTML || host.innerHTML || "");
     } else if (msg.type === "setTheme") {
       setTheme(msg.payload === "dark" ? "dark" : "light");
     } else if (msg.type === "openFind") {

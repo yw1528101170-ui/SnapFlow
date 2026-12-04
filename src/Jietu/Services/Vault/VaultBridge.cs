@@ -6,8 +6,14 @@ using Microsoft.UI.Dispatching;
 
 namespace Jietu;
 
-/// <summary>返回给扩展的登录条目：含密码（填充需要），仅限已解锁 + 已关联令牌。</summary>
-public sealed record VaultBridgeLogin(string Title, string Username, string Password, string Url);
+/// <summary>返回给扩展的登录条目：含密码（填充需要）与可选动态验证码，仅限已解锁 + 已关联令牌。</summary>
+public sealed record VaultBridgeLogin(
+    string Title,
+    string Username,
+    string Password,
+    string Url,
+    string? TotpCode = null,
+    int? TotpRemainingSeconds = null);
 
 /// <summary>
 /// 本机命名管道桥：浏览器扩展的原生消息宿主进程经此管道与主程序通信。
@@ -232,7 +238,7 @@ internal sealed class VaultBridge : IDisposable
         }
     }
 
-    private async Task<string> HandleMessageAsync(string line, CancellationToken ct)
+    internal async Task<string> HandleMessageAsync(string line, CancellationToken ct)
     {
         try
         {
@@ -243,6 +249,7 @@ internal sealed class VaultBridge : IDisposable
                 "hello" => await HandleHelloAsync(doc.RootElement, ct),
                 "status" => await StatusAsync(),
                 "get-logins" => await GetLoginsAsync(doc.RootElement),
+                "save-login" => await SaveLoginAsync(doc.RootElement),
                 "generate" => Generate(doc.RootElement),
                 _ => Error("unknown-type"),
             };
@@ -417,7 +424,7 @@ internal sealed class VaultBridge : IDisposable
                 .Where(e => e.Kind == "login" && VaultBridgeProtocol.UrlMatches(e.Url, url))
                 .OrderByDescending(e => e.UpdatedUtc)
                 .Take(VaultBridgeProtocol.MaxReturnedLogins)
-                .Select(e => new VaultBridgeLogin(e.Title, e.Username, e.Password, e.Url))
+                .Select(e => ToBridgeLogin(e))
                 .ToArray();
             return new LoginsOutcome(null, null, null, false, entries);
         });
@@ -438,6 +445,149 @@ internal sealed class VaultBridge : IDisposable
 
         _audit.Record(host, VaultAuditResult.Ok, outcome.Entries.Length);
         return Json(new { type = "logins", locked = false, entries = outcome.Entries });
+    }
+
+    internal static VaultBridgeLogin ToBridgeLogin(VaultEntry entry, DateTimeOffset? at = null)
+    {
+        string? code = null;
+        int? remaining = null;
+        if (!string.IsNullOrWhiteSpace(entry.TotpSecret) && Totp.DecodeBase32(entry.TotpSecret).Length > 0)
+        {
+            try
+            {
+                var now = at ?? DateTimeOffset.UtcNow;
+                code = Totp.Compute(entry.TotpSecret, now);
+                remaining = Totp.RemainingSeconds(now);
+            }
+            catch (Exception ex)
+            {
+                Log.Info("VaultBridge 计算 TOTP 失败：" + ex.Message);
+            }
+        }
+
+        return new VaultBridgeLogin(entry.Title, entry.Username, entry.Password, entry.Url, code, remaining);
+    }
+
+    private sealed record SaveLoginOutcome(VaultAuditResult? Result, string? Error, string? Detail, bool Locked, bool Created);
+
+    private async Task<string> SaveLoginAsync(JsonElement root)
+    {
+        var url = (GetString(root, "url") ?? "").Trim();
+        var host = VaultBridgeProtocol.HostOfUrl(url);
+
+        if (!_limiter.TryAcquire(out var retryAfter))
+        {
+            _audit.Record(host, VaultAuditResult.RateLimited);
+            return Json(new { type = "error", reason = "rate-limited", retryAfterSeconds = retryAfter });
+        }
+
+        if (!_settings().VaultBrowserIntegration)
+        {
+            _audit.Record(host, VaultAuditResult.IntegrationDisabled);
+            return Error("integration-disabled");
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || string.IsNullOrEmpty(host))
+        {
+            return Error("bad-url");
+        }
+
+        var username = (GetString(root, "username") ?? "").Trim();
+        var password = GetString(root, "password") ?? "";
+        var title = (GetString(root, "title") ?? "").Trim();
+        if (title.Length == 0)
+        {
+            title = host;
+        }
+
+        if (password.Length == 0
+            || password.Length > VaultLimits.MaxFieldChars
+            || username.Length > VaultLimits.MaxFieldChars
+            || title.Length > VaultLimits.MaxFieldChars
+            || url.Length > VaultLimits.MaxFieldChars)
+        {
+            return Error("bad-fields");
+        }
+
+        var token = GetString(root, "token");
+        var outcome = await ReadVaultAsync(v =>
+        {
+            if (v.IsBlocked)
+            {
+                return new SaveLoginOutcome(VaultAuditResult.Blocked, "vault-blocked", v.Block.Reason, false, false);
+            }
+
+            if (!v.IsUnlocked)
+            {
+                return new SaveLoginOutcome(null, null, null, true, false);
+            }
+
+            if (token is not { Length: >= 32 }
+                || v.Data?.TrustedBrowsers.Any(b => b.TokenHash == Hashing.OfText(token)) != true)
+            {
+                return new SaveLoginOutcome(VaultAuditResult.NotPaired, "not-paired", null, false, false);
+            }
+
+            var data = v.Data!;
+            var now = DateTimeOffset.UtcNow;
+            var existing = data.Entries.FirstOrDefault(e =>
+                e.Kind == "login"
+                && VaultBridgeProtocol.UrlMatches(e.Url, url)
+                && string.Equals(e.Username, username, StringComparison.OrdinalIgnoreCase));
+
+            if (existing != null)
+            {
+                if (!string.Equals(existing.Password, password, StringComparison.Ordinal)
+                    || !string.Equals(existing.Title, title, StringComparison.Ordinal))
+                {
+                    existing.History ??= [];
+                    VaultHistoryService.Record(existing, existing.UpdatedUtc);
+                    existing.Password = password;
+                    if (!string.IsNullOrWhiteSpace(title))
+                    {
+                        existing.Title = title;
+                    }
+
+                    existing.UpdatedUtc = now;
+                    v.RequestSave();
+                }
+
+                return new SaveLoginOutcome(null, null, null, false, false);
+            }
+
+            data.Entries.Add(new VaultEntry
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Kind = "login",
+                Title = title,
+                Username = username,
+                Password = password,
+                Url = url,
+                CreatedUtc = now,
+                UpdatedUtc = now,
+            });
+            v.RequestSave();
+            return new SaveLoginOutcome(null, null, null, false, true);
+        });
+
+        if (outcome.Result is { } denied)
+        {
+            _audit.Record(host, denied);
+            return outcome.Detail is { } detail
+                ? Json(new { type = "error", reason = outcome.Error, detail })
+                : Error(outcome.Error!);
+        }
+
+        if (outcome.Locked)
+        {
+            _audit.Record(host, VaultAuditResult.VaultLocked);
+            return Json(new { type = "save-result", ok = false, locked = true });
+        }
+
+        _audit.Record(host, VaultAuditResult.Ok, 1);
+        return Json(new { type = "save-result", ok = true, created = outcome.Created });
     }
 
     private string Generate(JsonElement root)

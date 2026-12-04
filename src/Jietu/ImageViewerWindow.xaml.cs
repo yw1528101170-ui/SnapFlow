@@ -41,7 +41,7 @@ public sealed partial class ImageViewerWindow : Window
     }
 
     /// <summary>显示/更新图片。首次调用时把窗口定位到光标所在屏幕并按图幅取尺寸。</summary>
-    public async void ShowImage(byte[] png, bool activate = true)
+    public async Task ShowImageAsync(byte[] png, bool activate = true)
     {
         try
         {

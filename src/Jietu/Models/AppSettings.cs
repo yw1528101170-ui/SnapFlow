@@ -20,6 +20,8 @@ public sealed class AppSettings
     public string MarkdownHotkey { get; set; } = DefaultMarkdownHotkey;
     /// <summary>上一次编辑的笔记路径。按热键唤出时接着打开它，省掉"每次都要重新选文件"。</summary>
     public string LastMarkdownPath { get; set; } = "";
+    /// <summary>最近打开或保存过的 Markdown 笔记路径列表（最多保留 10 条）。</summary>
+    public List<string> RecentMarkdown { get; set; } = [];
     /// <summary>密码库空闲自动锁定分钟数；0 表示不按空闲时间锁定（锁屏/睡眠仍会锁）。</summary>
     public int VaultLockMinutes { get; set; } = 5;
     /// <summary>是否允许浏览器扩展经本机管道请求凭据（关联确认仍在库内逐个批准）。</summary>

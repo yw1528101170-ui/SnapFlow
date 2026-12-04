@@ -985,6 +985,8 @@ internal static class CaptureService
         _dupX = int.MinValue;
         _dupY = int.MinValue;
         _frameCache = null;
+        _cacheW = 0;
+        _cacheH = 0;
         _dupWarm = false;
         // staging 纹理只依赖设备，但随 duplication 一起释放，保持空闲时的资源占用与旧行为一致。
         if (_staging != IntPtr.Zero)
@@ -1025,9 +1027,9 @@ internal static class CaptureService
         lock (Gate)
         {
             _lastGrabTicks = Environment.TickCount64;
-            if (_duplication == IntPtr.Zero)
+            if (_duplication == IntPtr.Zero && _frameCache == null)
             {
-                // 这次走的是 GDI/WGC，没有 duplication 需要释放。
+                // 既没有 duplication 也没有像素缓存需要释放。
                 return;
             }
 
@@ -1048,7 +1050,7 @@ internal static class CaptureService
         {
             lock (Gate)
             {
-                if (_duplication == IntPtr.Zero)
+                if (_duplication == IntPtr.Zero && _frameCache == null)
                 {
                     return;
                 }
@@ -1060,7 +1062,7 @@ internal static class CaptureService
                     return;
                 }
 
-                Log.Info($"桌面复制空闲 {idle}ms，释放（避免占用 OBS/录屏等桌面复制）");
+                Log.Info($"抓屏链路空闲 {idle}ms，释放桌面复制与像素缓存");
                 DropDuplication();
             }
         }

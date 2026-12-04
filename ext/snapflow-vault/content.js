@@ -74,9 +74,25 @@
         return { ok: true, filledUsername };
     }
 
-    // 填充入口挂到隔离世界的 window 上（幂等）：popup 每次填充先注入本文件，
-    // 再用 chrome.scripting.executeScript(func) 调这个入口。
+    function readForm() {
+        const passwords = findPasswordInputs();
+        if (passwords.length === 0) {
+            return { ok: false, error: "当前页面没有可见的密码输入框" };
+        }
+
+        const usernameInput = findUsernameInput(passwords[0]);
+        return {
+            ok: true,
+            username: usernameInput ? (usernameInput.value || "") : "",
+            password: passwords[0].value || "",
+        };
+    }
+
+    // 填充与读取入口挂到隔离世界的 window 上（幂等）：popup 按需注入后调用。
     if (!window.__snapflowFill) {
         window.__snapflowFill = fill;
+    }
+    if (!window.__snapflowRead) {
+        window.__snapflowRead = readForm;
     }
 })();

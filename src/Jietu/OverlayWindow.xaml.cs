@@ -1807,7 +1807,7 @@ public sealed partial class OverlayWindow : Window
         var g = _source[idx + 1];
         var r = _source[idx + 2];
 
-        var code = rgbFormat ? $"rgb({r}, {g}, {b})" : $"#{r:X2}{g:X2}{b:X2}";
+        var code = OverlaySelectionMath.FormatColorCode(r, g, b, rgbFormat);
         CopyTextRequested?.Invoke(code);
         SetHint($"已复制颜色：{code}");
         return true;
@@ -1817,7 +1817,8 @@ public sealed partial class OverlayWindow : Window
     {
         var dx = key == VirtualKey.Left ? -step : key == VirtualKey.Right ? step : 0;
         var dy = key == VirtualKey.Up ? -step : key == VirtualKey.Down ? step : 0;
-        SetDipRect(_selX + dx, _selY + dy, _selW, _selH);
+        var (nx, ny) = OverlaySelectionMath.ClampNudge(_selX, _selY, _selW, _selH, dx, dy, Root.ActualWidth, Root.ActualHeight);
+        SetDipRect(nx, ny, _selW, _selH);
     }
 
     private static bool TryToolKey(VirtualKey key, out AnnotateKind kind)

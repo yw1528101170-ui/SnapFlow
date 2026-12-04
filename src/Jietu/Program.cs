@@ -42,12 +42,14 @@ public static class Program
         SingleInstance.ChannelSuffix = DevBridge.Enabled ? ".dev" : "";
 #endif
 
+        var startupFile = ExtractStartupFile(args);
         if (!SingleInstance.Acquire())
         {
-            SingleInstance.SignalExisting();
+            SingleInstance.SignalExisting(startupFile);
             return;
         }
 
+        App.StartupFile = startupFile;
         WinRT.ComWrappersSupport.InitializeComWrappers();
         NativeMethods.EnableDarkModeSupport();
         Application.Start(_ =>
@@ -61,6 +63,35 @@ public static class Program
         // （硬件监控采样 / ETW 会话等），进程不会自然结束，会变成「无托盘、无热键、
         // 却占着 exe 与 history.db」的僵尸，还会导致卸载时文件被锁删不干净。
         Environment.Exit(0);
+    }
+
+    private static string? ExtractStartupFile(string[] args)
+    {
+        foreach (var arg in args)
+        {
+            if (string.IsNullOrWhiteSpace(arg) || arg.StartsWith('-'))
+            {
+                continue;
+            }
+
+            try
+            {
+                var full = Path.GetFullPath(arg);
+                var ext = Path.GetExtension(full);
+                if ((string.Equals(ext, ".md", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, ".markdown", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, ".txt", StringComparison.OrdinalIgnoreCase))
+                    && File.Exists(full))
+                {
+                    return full;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        return null;
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]

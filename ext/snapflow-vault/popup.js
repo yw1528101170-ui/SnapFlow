@@ -174,7 +174,49 @@ async function fetchLogins(url) {
     return result.entries;
 }
 
+let activeTab = null;
+let totpTimer = null;
+
+function formatTotp(code) {
+    if (!code) return "";
+    return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
+}
+
+function stopTotpTicker() {
+    if (totpTimer) {
+        clearInterval(totpTimer);
+        totpTimer = null;
+    }
+}
+
+function startTotpTicker() {
+    stopTotpTicker();
+    const badges = [...document.querySelectorAll(".totp-ttl[data-ttl]")];
+    if (badges.length === 0) return;
+
+    totpTimer = setInterval(async () => {
+        let expired = false;
+        for (const el of badges) {
+            const next = Number(el.dataset.ttl || "0") - 1;
+            if (next <= 0) {
+                expired = true;
+            } else {
+                el.dataset.ttl = String(next);
+                el.textContent = `${next}s`;
+            }
+        }
+        if (expired && activeTab?.url) {
+            stopTotpTicker();
+            const entries = await fetchLogins(activeTab.url);
+            if (entries !== null) {
+                renderEntries(entries, activeTab.id);
+            }
+        }
+    }, 1000);
+}
+
 function renderEntries(entries, tabId) {
+    stopTotpTicker();
     const list = document.getElementById("list");
     list.className = "";
     list.innerHTML = "";
@@ -196,6 +238,33 @@ function renderEntries(entries, tabId) {
         sub.className = "sub";
         sub.textContent = entry.username || entry.url || "";
         text.append(title, sub);
+
+        if (entry.totpCode) {
+            const totpRow = document.createElement("div");
+            totpRow.className = "totp-row";
+            const codeSpan = document.createElement("span");
+            codeSpan.textContent = formatTotp(entry.totpCode);
+            const ttlSpan = document.createElement("span");
+            ttlSpan.className = "totp-ttl";
+            const ttl = Number(entry.totpRemainingSeconds || 30);
+            ttlSpan.dataset.ttl = String(ttl);
+            ttlSpan.textContent = `${ttl}s`;
+            const copyTotp = document.createElement("button");
+            copyTotp.className = "totp-copy";
+            copyTotp.type = "button";
+            copyTotp.textContent = "复制码";
+            copyTotp.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                await navigator.clipboard.writeText(entry.totpCode);
+                copyTotp.textContent = "已复制";
+                setTimeout(() => { copyTotp.textContent = "复制码"; }, 900);
+            });
+            totpRow.append(codeSpan, ttlSpan, copyTotp);
+            text.append(totpRow);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "entry-actions";
         const button = document.createElement("button");
         button.className = "fill-btn";
         button.textContent = "填充";
@@ -226,19 +295,29 @@ function renderEntries(entries, tabId) {
             }
             setTimeout(() => window.close(), 600);
         });
-        row.append(text, button);
+        actions.append(button);
+        row.append(text, actions);
         list.appendChild(row);
     }
+
+    startTotpTicker();
 }
 
 async function init() {
     try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        activeTab = tab || null;
         if (!tab?.url || !/^https?:/i.test(tab.url)) {
             setDot("warn", "不可用");
             document.getElementById("list").textContent = "当前页面不支持填充（仅 http/https）";
+            document.getElementById("toggleSave").hidden = true;
             return;
         }
+
+        try {
+            const parsed = new URL(tab.url);
+            document.getElementById("saveTitle").value = parsed.hostname.replace(/^www\./i, "");
+        } catch { }
 
         const entries = await fetchLogins(tab.url);
         if (entries !== null) {
@@ -250,6 +329,77 @@ async function init() {
         setHint("弹窗初始化失败：<code>" + esc(String(err && err.message || err).slice(0, 120)) + "</code>");
     }
 }
+
+document.getElementById("toggleSave").addEventListener("click", () => {
+    const panel = document.getElementById("savePanel");
+    panel.hidden = !panel.hidden;
+});
+
+document.getElementById("readFormBtn").addEventListener("click", async () => {
+    if (!activeTab?.id) return;
+    try {
+        await chrome.scripting.executeScript({ target: { tabId: activeTab.id }, files: ["content.js"] });
+        const res = await chrome.scripting.executeScript({
+            target: { tabId: activeTab.id },
+            func: () => window.__snapflowRead(),
+        });
+        const data = res?.[0]?.result;
+        if (!data?.ok) {
+            setHint(data?.error || "未能从页面读取表单");
+            return;
+        }
+        if (data.username) document.getElementById("saveUser").value = data.username;
+        if (data.password) document.getElementById("savePass").value = data.password;
+        setHint("");
+    } catch {
+        setHint("无法从当前页面读取表单（可能是浏览器受限页面）。");
+    }
+});
+
+document.getElementById("useGenBtn").addEventListener("click", () => {
+    const gen = document.getElementById("genOut").value;
+    if (gen) {
+        document.getElementById("savePass").value = gen;
+    } else {
+        setHint("请先点击下方「生成」按钮生成密码。");
+    }
+});
+
+document.getElementById("saveSubmitBtn").addEventListener("click", async () => {
+    if (!activeTab?.url) return;
+    const title = document.getElementById("saveTitle").value.trim();
+    const username = document.getElementById("saveUser").value.trim();
+    const password = document.getElementById("savePass").value;
+    if (!password) {
+        setHint("密码不能为空。");
+        return;
+    }
+
+    try {
+        const token = await getToken();
+        const res = await sendNative({
+            type: "save-login",
+            token,
+            title,
+            url: activeTab.url,
+            username,
+            password,
+        });
+        if (res.type === "save-result" && res.ok) {
+            document.getElementById("savePanel").hidden = true;
+            document.getElementById("savePass").value = "";
+            setHint(res.created ? "已保存到 SnapFlow 密码库。" : "已更新匹配条目密码。");
+            const entries = await fetchLogins(activeTab.url);
+            if (entries !== null) renderEntries(entries, activeTab.id);
+        } else if (res.locked) {
+            setHint("密码库已锁定，请先在桌面端解锁（Alt+P）再保存。");
+        } else {
+            setHint(describeBridgeError(res) || "保存失败。");
+        }
+    } catch (err) {
+        disconnectedHint(err.message || err);
+    }
+});
 
 document.getElementById("genBtn").addEventListener("click", async () => {
     const kind = document.getElementById("genKind").value;

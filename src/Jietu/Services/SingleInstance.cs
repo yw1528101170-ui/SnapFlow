@@ -1,23 +1,31 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+
 namespace Jietu;
 
 internal static class SingleInstance
 {
     private const string BaseMutexName = @"Local\SnapFlow.SingleInstance";
     private const string BaseEventName = @"Local\SnapFlow.Activate";
+    private const string BasePipeName = "SnapFlow.ActivatePipe";
 
     // 开发热重载（--dev）走独立通道：否则开发实例会被已安装版本拦在门外，
     // 反过来调 Restart 时也会把用户真正在用的那份窗口顶掉。
     private static string MutexName => BaseMutexName + ChannelSuffix;
     private static string EventName => BaseEventName + ChannelSuffix;
+    private static string PipeName => BasePipeName + ChannelSuffix;
 
     private static Mutex? _mutex;
     private static EventWaitHandle? _event;
     private static Thread? _thread;
+    private static CancellationTokenSource? _pipeCts;
+    private static Task? _pipeTask;
     private static volatile bool _stop;
 
     /// <summary>单实例通道后缀（空 = 正式通道，".dev" = 开发热重载通道）。启动前设置一次。</summary>
     internal static string ChannelSuffix { get; set; } = "";
-
 
     public static bool Acquire()
     {
@@ -39,8 +47,24 @@ internal static class SingleInstance
         return true;
     }
 
-    public static void SignalExisting()
+    public static void SignalExisting(string? fileArgument = null)
     {
+        if (!string.IsNullOrWhiteSpace(fileArgument))
+        {
+            try
+            {
+                using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+                client.Connect(800);
+                using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
+                writer.WriteLine(fileArgument);
+                return;
+            }
+            catch (Exception ex)
+            {
+                Log.Info("转发命令行参数到已运行实例失败，回退为普通唤醒：" + ex.Message);
+            }
+        }
+
         try
         {
             using var handle = EventWaitHandle.OpenExisting(EventName);
@@ -52,7 +76,9 @@ internal static class SingleInstance
         }
     }
 
-    public static void Listen(Action callback)
+    public static void Listen(Action callback) => Listen(_ => callback());
+
+    public static void Listen(Action<string?> callback)
     {
         _thread = new Thread(() =>
         {
@@ -69,7 +95,7 @@ internal static class SingleInstance
                 {
                     if (handle.WaitOne(500) && !_stop)
                     {
-                        callback();
+                        callback(null);
                     }
                 }
                 catch (ObjectDisposedException)
@@ -89,6 +115,61 @@ internal static class SingleInstance
             Name = "SnapFlow.SingleInstance",
         };
         _thread.Start();
+
+        _pipeCts = new CancellationTokenSource();
+        var token = _pipeCts.Token;
+        _pipeTask = Task.Run(() => PipeAcceptLoopAsync(callback, token), token);
+    }
+
+    private static async Task PipeAcceptLoopAsync(Action<string?> callback, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested && !_stop)
+        {
+            NamedPipeServerStream? pipe = null;
+            try
+            {
+                pipe = CreatePipe();
+                await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                using var reader = new StreamReader(pipe, Encoding.UTF8);
+                var arg = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(arg) && !_stop)
+                {
+                    callback(arg.Trim());
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Log.Info("单实例参数管道异常：" + ex.Message);
+                try { await Task.Delay(500, ct).ConfigureAwait(false); } catch { break; }
+            }
+            finally
+            {
+                pipe?.Dispose();
+            }
+        }
+    }
+
+    private static NamedPipeServerStream CreatePipe()
+    {
+        var security = new PipeSecurity();
+        var identity = WindowsIdentity.GetCurrent();
+        security.AddAccessRule(new PipeAccessRule(
+            identity.User!,
+            PipeAccessRights.FullControl,
+            AccessControlType.Allow));
+        return NamedPipeServerStreamAcl.Create(
+            PipeName,
+            PipeDirection.In,
+            1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous,
+            0,
+            0,
+            security);
     }
 
     /// <summary>停止单实例监听并释放句柄；可重复调用，重复调用只做空操作。</summary>
@@ -96,17 +177,27 @@ internal static class SingleInstance
     {
         _stop = true;
 
-        // 先把字段全部摘下来，后续无论哪一步失败，重复调用 Stop 都不会再碰到已释放的句柄。
         var thread = _thread;
         var handle = _event;
         var mutex = _mutex;
+        var pipeCts = _pipeCts;
+        var pipeTask = _pipeTask;
         _thread = null;
         _event = null;
         _mutex = null;
+        _pipeCts = null;
+        _pipeTask = null;
 
         try
         {
-            // 唤醒监听线程，让它从 WaitOne(500) 立刻返回并看到 _stop。
+            pipeCts?.Cancel();
+        }
+        catch
+        {
+        }
+
+        try
+        {
             handle?.Set();
         }
         catch (Exception ex)
@@ -116,43 +207,27 @@ internal static class SingleInstance
 
         try
         {
-            // 当前就是监听线程时不能 Join 自己（托盘菜单退出会走到这条路径）。
             if (thread != null && thread != Thread.CurrentThread && !thread.Join(1000))
             {
-                Log.Info("单实例监听线程未在 1 秒内退出。");
+                Log.Info("单实例监听线程未在 1s 内退出，继续关闭互斥体");
             }
         }
         catch (Exception ex)
         {
-            Log.Info("等待单实例监听线程退出失败：" + ex.Message);
+            Log.Info("等待单实例线程退出失败：" + ex.Message);
         }
 
         try
         {
-            handle?.Dispose();
+            pipeTask?.Wait(500);
         }
-        catch (Exception ex)
+        catch
         {
-            Log.Info("释放单实例事件句柄失败：" + ex.Message);
         }
 
-        try
-        {
-            // 未持有互斥量（例如 Acquire 失败后误调 Stop）时 ReleaseMutex 会抛 ApplicationException，这里忽略。
-            mutex?.ReleaseMutex();
-        }
-        catch (Exception ex)
-        {
-            Log.Info("释放单实例互斥量失败：" + ex.Message);
-        }
-
-        try
-        {
-            mutex?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            Log.Error("释放单实例互斥量句柄失败：" + ex.Message);
-        }
+        try { pipeCts?.Dispose(); } catch { }
+        try { handle?.Dispose(); } catch { }
+        try { mutex?.ReleaseMutex(); } catch { }
+        try { mutex?.Dispose(); } catch { }
     }
 }

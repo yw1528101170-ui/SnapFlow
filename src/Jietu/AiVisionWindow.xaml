@@ -574,6 +574,10 @@
                             </StackPanel>
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                <Button x:Name="SaveNoteButton" Style="{StaticResource AiGhostStyle}"
+                                        Height="28" Padding="10,0" CornerRadius="{StaticResource RadiusField}" Content="存为笔记"
+                                        Click="OnSaveToNoteClick"
+                                        ToolTipService.ToolTip="把当前分析结果发送到 Markdown 笔记"/>
                                 <Button x:Name="RenderToggleButton" Style="{StaticResource AiGhostStyle}"
                                         Height="28" Padding="10,0" CornerRadius="{StaticResource RadiusField}" Content="原文"
                                         Click="OnToggleRenderClick"
