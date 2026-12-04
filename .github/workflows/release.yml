@@ -98,7 +98,24 @@ jobs:
 
       - name: 执行标准化发布打包（测试 + 冒烟 + 发布 + 自检 + 安装包 + 便携包）
         shell: pwsh
-        run: .\installer\build.ps1 -Force -Version "${{ steps.meta.outputs.version }}"
+        run: |
+          $failed = $false
+          $logPath = Join-Path $env:RUNNER_TEMP "release-build.log"
+          try {
+            & .\installer\build.ps1 -Force -Version "${{ steps.meta.outputs.version }}" *>&1 | Tee-Object -FilePath $logPath
+            if ($LASTEXITCODE -ne 0) { $failed = $true }
+          } catch {
+            $failed = $true
+            Write-Host "::error::EXCEPTION: $($_.Exception.Message)"
+          }
+          if ($failed) {
+            if (Test-Path $logPath) {
+              Get-Content $logPath | Where-Object { $_.ToString().Trim().Length -gt 0 } | Select-Object -Last 8 | ForEach-Object {
+                Write-Host "::error::$($_.ToString().Trim())"
+              }
+            }
+            exit 1
+          }
 
       - name: 创建或更新 GitHub Release 并上传产物
         uses: softprops/action-gh-release@v2
