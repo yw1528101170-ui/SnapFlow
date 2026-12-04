@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的标签（例如 v1.2.3）'
+        required: true
+        default: 'v1.2.3'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-release:
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: 安装 .NET SDK（按 global.json）
+        id: sdk-global
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+        continue-on-error: true
+
+      - name: 读取 global.json 的 SDK 版本
+        if: steps.sdk-global.outcome == 'failure'
+        id: sdkver
+        shell: pwsh
+        run: |
+          $v = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          Add-Content $env:GITHUB_OUTPUT "version=$v"
+
+      - name: 兜底：显式版本安装 .NET SDK
+        if: steps.sdk-global.outcome == 'failure'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '${{ steps.sdkver.outputs.version }}'
+
+      - name: 校验 SDK 满足 global.json
+        shell: pwsh
+        run: |
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { throw "dotnet SDK 不可用或版本不满足 global.json" }
+
+      - name: 缓存离线 NuGet 包
+        uses: actions/cache@v4
+        with:
+          path: .nupkg-cache
+          key: ${{ runner.os }}-nupkg-${{ hashFiles('scripts/fetch-nupkgs.ps1', 'src/Jietu/Jietu.csproj', 'tests/Jietu.Tests/Jietu.Tests.csproj') }}
+
+      - name: 重建离线依赖缓存（SHA-256 全量校验）
+        shell: pwsh
+        run: ./scripts/fetch-nupkgs.ps1
+
+      - name: 安装 Inno Setup 6（若未预装）
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          )
+          $found = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup 安装失败" }
+          }
+
+      - name: 解析发布版本号
+        id: meta
+        shell: pwsh
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:DISPATCH_TAG) {
+            $env:DISPATCH_TAG.Trim()
+          } else {
+            $env:GITHUB_REF_NAME.Trim()
+          }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+') {
+            throw "标签格式无效：$tag（期望如 v1.2.3）"
+          }
+          $ver = $tag.TrimStart('v')
+          Add-Content $env:GITHUB_OUTPUT "tag=$tag"
+          Add-Content $env:GITHUB_OUTPUT "version=$ver"
+
+      - name: 执行标准化发布打包（测试 + 冒烟 + 发布 + 自检 + 安装包 + 便携包）
+        shell: pwsh
+        run: .\installer\build.ps1 -Force -Version "${{ steps.meta.outputs.version }}"
+
+      - name: 创建或更新 GitHub Release 并上传产物
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "SnapFlow ${{ steps.meta.outputs.tag }}"
+          body_path: dist/RELEASE_NOTES.md
+          make_latest: true
+          files: |
+            dist/SnapFlow-Setup-v*.exe
+            dist/SnapFlow-v*-win-x64-Portable.zip
+            dist/SHA256SUMS.txt
