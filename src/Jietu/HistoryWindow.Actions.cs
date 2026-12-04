@@ -259,10 +259,26 @@ public sealed partial class HistoryWindow
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        bool searchBoxFocused = SearchBox.FocusState != FocusState.Unfocused;
+        bool searchHasText = searchBoxFocused && SearchBox.Text.Length > 0;
+
+        // 空格在列表有焦点时默认会被 ListView 转成 ItemClick（直接粘贴），必须在隧道路由先切为预览切换；
+        // 搜索框里正在输入文字时不拦截空格。
+        if (e.Key == VirtualKey.Space && !searchHasText)
+        {
+            if (ItemList.SelectedItem is ClipRow previewRow)
+            {
+                ToggleRowPreview(previewRow);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         // 焦点在搜索框时，Delete / Ctrl+C 会被 TextBox 自己先吃掉（哪怕框里是空的），
         // 用方向键高亮了一行却删不掉、复制不了。这里在隧道路由阶段先接一手；
         // 框里有文字时照常交给 TextBox 删字/复制文本。
-        if (SearchBox.FocusState == FocusState.Unfocused || SearchBox.Text.Length > 0)
+        if (!searchBoxFocused || searchHasText)
         {
             return;
         }

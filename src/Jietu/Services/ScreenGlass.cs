@@ -23,6 +23,10 @@ internal sealed class ScreenGlass : IDisposable
     private readonly int[] _nextSignature = new int[1024];
     private long _lastAttemptAt;
     private int _failedStreak;
+    private int _lastCardW;
+    private int _lastCardH;
+    private int _lastPadLeft;
+    private int _lastPadTop;
 
     public IntPtr Image => _canvas.Image;
 
@@ -97,7 +101,7 @@ internal sealed class ScreenGlass : IDisposable
         int padBottom = Math.Min(margin, Math.Max(0, virtualBounds.Bottom - screenY - cardH));
         int regionW = cardW + padLeft + padRight;
         int regionH = cardH + padTop + padBottom;
-        if (cardW < 8 || cardH < 4 || !EnsureRegion(regionW, regionH))
+        if (cardW < 8 || cardH < 4 || !EnsureRegion(regionW, regionH, cardW, cardH, padLeft, padTop))
         {
             return Result.Failed;
         }
@@ -193,10 +197,21 @@ internal sealed class ScreenGlass : IDisposable
         return false;
     }
 
-    private bool EnsureRegion(int width, int height)
+    private bool EnsureRegion(int width, int height, int cardW, int cardH, int padLeft, int padTop)
     {
+        var geometryChanged = _lastCardW != cardW || _lastCardH != cardH || _lastPadLeft != padLeft || _lastPadTop != padTop;
+        _lastCardW = cardW;
+        _lastCardH = cardH;
+        _lastPadLeft = padLeft;
+        _lastPadTop = padTop;
+
         if (_region != null && _region.Width == width && _region.Height == height)
         {
+            if (geometryChanged)
+            {
+                _signature = [];
+            }
+
             return true;
         }
 
@@ -210,7 +225,7 @@ internal sealed class ScreenGlass : IDisposable
 
         _src = new byte[width * height * 4];
         _small = new byte[Math.Max(1, width / DownSample) * Math.Max(1, height / DownSample) * 4];
-        // 尺寸变更后清空签名缓存，避免背景改动较小时误判为 Unchanged 而复用旧尺寸图像。
+        // 尺寸或边距几何变更后清空签名缓存，避免背景改动较小时误判为 Unchanged 而复用旧尺寸图像。
         _signature = [];
         return true;
     }

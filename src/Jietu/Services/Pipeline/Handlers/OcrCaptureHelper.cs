@@ -39,13 +39,6 @@ internal static class OcrCaptureHelper
         try
         {
             context.Clipboard.SetText(text);
-            var added = context.Store.TryAdd(ClipKind.Text, text, null, Hashing.OfText(text), ClipSource.Clipboard);
-            if (added != null)
-            {
-                context.NotifyHistoryInserted(added);
-            }
-
-            return true;
         }
         catch (Exception ex)
         {
@@ -57,6 +50,21 @@ internal static class OcrCaptureHelper
 
             return false;
         }
+
+        try
+        {
+            var added = context.Store.TryAdd(ClipKind.Text, text, null, Hashing.OfText(text), ClipSource.Clipboard);
+            if (added != null)
+            {
+                context.NotifyHistoryInserted(added);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex);
+        }
+
+        return true;
     }
 
     public static async Task<bool> TryPasteWithDelayAsync(PostCaptureContext context)

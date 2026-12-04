@@ -7,6 +7,7 @@ const searchState = {
   regex: false,
   truncated: false,
   matches: [],
+  matchMeta: [],
   activeIndex: -1,
 };
 
@@ -113,6 +114,7 @@ function locateNodeOffset(segments, globalOffset) {
 
 function computeMatches(query, shouldPaint = true) {
   searchState.matches = [];
+  searchState.matchMeta = [];
   searchState.activeIndex = -1;
   searchState.truncated = false;
 
@@ -197,6 +199,7 @@ function computeMatches(query, shouldPaint = true) {
           range.setStart(startPos.node, startPos.offset);
           range.setEnd(endPos.node, endPos.offset);
           ranges.push(range);
+          searchState.matchMeta.push({ match: Array.from(m), index: m.index, groups: m.groups, input: combined });
         }
       }
 
@@ -217,6 +220,7 @@ function computeMatches(query, shouldPaint = true) {
         break;
       }
       ranges.push({ text: m[0], index: m.index });
+      searchState.matchMeta.push({ match: Array.from(m), index: m.index, groups: m.groups, input: text });
     }
   }
 
@@ -482,34 +486,58 @@ function replaceRangeWithText(range, replacement, skipFocus = false) {
   }
 }
 
+function expandReplacementTemplate(meta, template) {
+  const m = meta.match;
+  const input = meta.input;
+  return template.replace(/\$([$&`']|<([^>]+)>|(\d{1,2}))/g, (tok, full, named, digits) => {
+    if (full === "$") return "$";
+    if (full === "&") return m[0];
+    if (full === "`") return input.slice(0, meta.index);
+    if (full === "'") return input.slice(meta.index + m[0].length);
+    if (named !== undefined) {
+      return meta.groups && Object.prototype.hasOwnProperty.call(meta.groups, named)
+        ? (meta.groups[named] ?? "")
+        : tok;
+    }
+    const idx = Number(digits);
+    if (idx >= 1 && idx < m.length) {
+      return m[idx] ?? "";
+    }
+    if (digits.length === 2) {
+      const idx1 = Number(digits[0]);
+      if (idx1 >= 1 && idx1 < m.length) {
+        return (m[idx1] ?? "") + digits[1];
+      }
+    }
+    return tok;
+  });
+}
+
 function buildReplacementFormatter(query, template) {
   if (!searchState.regex) {
     return () => template;
   }
-  try {
-    const flags = searchState.caseSensitive ? "" : "i";
-    let pattern = query;
-    if (searchState.wholeWord) {
-      pattern = `\\b(?:${pattern})\\b`;
+  return (_range, index) => {
+    const meta = searchState.matchMeta[index];
+    if (meta) {
+      return expandReplacementTemplate(meta, template);
     }
-    const re = new RegExp(pattern, flags);
-    return (range) => {
-      if (!range || typeof range.toString !== "function") {
-        return template;
+    try {
+      const flags = searchState.caseSensitive ? "" : "i";
+      let pattern = query;
+      if (searchState.wholeWord) {
+        pattern = `\\b(?:${pattern})\\b`;
       }
-      try {
-        return range.toString().replace(re, template);
-      } catch {
-        return template;
-      }
-    };
-  } catch {
-    return () => template;
-  }
+      const re = new RegExp(pattern, flags);
+      return _range && typeof _range.toString === "function" ? _range.toString().replace(re, template) : template;
+    } catch {
+      return template;
+    }
+  };
 }
 
-function formatReplacement(query, template, range) {
-  return buildReplacementFormatter(query, template)(range);
+function formatReplacement(query, template, range, index) {
+  return buildReplacementFormatter(query, template)(range, index);
 }
 
 export async function replaceOne() {
@@ -522,30 +550,36 @@ export async function replaceOne() {
     return;
   }
 
+  // 在 refreshSearch 重置 activeIndex 之前记住当前选中的命中序号，避免总是从第 1 个替换。
+  const desiredIdx = searchState.activeIndex;
   refreshSearch();
   const matches = searchState.matches;
   if (!matches.length) {
     return;
   }
   const query = fi.value.trim();
-  const idx = searchState.activeIndex >= 0 && searchState.activeIndex < matches.length
-    ? searchState.activeIndex
-    : 0;
+  const idx = desiredIdx >= 0 && desiredIdx < matches.length ? desiredIdx : 0;
   const target = matches[idx];
 
   if (typeof target.startContainer === "object") {
-    const nextText = formatReplacement(query, ri.value, target);
+    const nextText = formatReplacement(query, ri.value, target, idx);
     if (replaceRangeWithText(target, nextText)) {
       deps.onEdited(false);
     }
   } else if (typeof window.find === "function") {
+    const nextText = formatReplacement(query, ri.value, target, idx);
     const found = window.find(query, searchState.caseSensitive, false, true, false, false, false) === true;
-    if (found && replaceRangeWithText(null, ri.value)) {
+    if (found && replaceRangeWithText(null, nextText)) {
       deps.onEdited(false);
     }
   }
 
   refreshSearch();
+  if (searchState.matches.length > 0) {
+    searchState.activeIndex = Math.min(idx, searchState.matches.length - 1);
+    paintHighlights();
+    updateCounterLabel({ ok: true, count: searchState.matches.length, truncated: searchState.truncated });
+  }
 }
 
 export async function replaceAll() {
@@ -568,19 +602,23 @@ export async function replaceAll() {
   const total = searchState.matches.length;
   const formatMatch = buildReplacementFormatter(query, ri.value);
   focusSearchHost();
-  // 从后往前替换，避免前面的 Range 偏移失效
+  // 从后往前替换，避免前面的 Range 偏移失效；若编辑器重排节点导致 Range 脱离文档则安全跳过。
   if (typeof searchState.matches[0].startContainer === "object") {
     for (let i = total - 1; i >= 0; i--) {
       const target = searchState.matches[i];
-      const nextText = formatMatch(target);
+      if (target.startContainer && target.startContainer.isConnected === false) {
+        continue;
+      }
+      const nextText = formatMatch(target, i);
       replaceRangeWithText(target, nextText, true);
     }
   } else if (typeof window.find === "function") {
     for (let i = 0; i < total; i++) {
+      const nextText = formatMatch(searchState.matches[i], i);
       if (!window.find(query, searchState.caseSensitive, false, true, false, false, false)) {
         break;
       }
-      if (!replaceRangeWithText(null, ri.value, true)) {
+      if (!replaceRangeWithText(null, nextText, true)) {
         break;
       }
     }

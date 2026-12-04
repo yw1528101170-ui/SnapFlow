@@ -347,7 +347,9 @@ public sealed class AppHost
     }
 #endif
 
-    public void Shutdown()
+    public void Shutdown() => ShutdownCore(relaunchExe: null);
+
+    private void ShutdownCore(string? relaunchExe)
     {
         if (_shuttingDown)
         {
@@ -422,6 +424,18 @@ public sealed class AppHost
         Safe(_hardwareMonitor.Dispose);
         Safe(_clipboard.Dispose);
         Safe(_store.Dispose);
+
+        // 重启时等密码库、单实例句柄、热键与 SQLite WAL 全部释放后再拉起新进程，
+        // 避免新进程读到未刷盘的 vault.spv 或与退出中进程争抢单实例/管道。
+        if (!string.IsNullOrEmpty(relaunchExe))
+        {
+            Safe(() => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = relaunchExe,
+                UseShellExecute = true,
+            }));
+        }
+
         try
         {
             Microsoft.UI.Xaml.Application.Current.Exit();
@@ -499,27 +513,7 @@ public sealed class AppHost
 
     public void Restart()
     {
-        var exe = Environment.ProcessPath;
-        if (!string.IsNullOrEmpty(exe))
-        {
-            try
-            {
-                // 先放开热键与单实例互斥体，让新进程能立刻注册成功；随后再由 Shutdown 做完整清理。
-                _settingsApplier.UnregisterHotkeys();
-                SingleInstance.Stop();
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = exe,
-                    UseShellExecute = true,
-                });
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex);
-            }
-        }
-
-        Shutdown();
+        ShutdownCore(Environment.ProcessPath);
     }
 
     public string? TryApply(AppSettings next) => _settingsApplier.TryApply(next);

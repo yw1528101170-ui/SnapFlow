@@ -952,10 +952,17 @@ public sealed partial class HistoryWindow : Window
     {
         if (sender is FrameworkElement { DataContext: ClipRow row })
         {
-            if (row.IsImage && !string.IsNullOrEmpty(row.ImagePath) && File.Exists(row.ImagePath))
+            if (row.IsImage)
             {
-                _host.PinFile(row.ImagePath);
-                Dismiss();
+                if (!string.IsNullOrEmpty(row.ImagePath) && File.Exists(row.ImagePath))
+                {
+                    _host.PinFile(row.ImagePath);
+                    Dismiss();
+                }
+                else
+                {
+                    _host.Toast.Show("图片文件已不存在");
+                }
             }
             else
             {
@@ -1018,7 +1025,15 @@ public sealed partial class HistoryWindow : Window
         row.Pinned = !row.Pinned;
         _host.SetPinned(row.Id, row.Pinned);
         _rows.Remove(row);
-        InsertRow(row);
+        if (_filter != HistoryFilter.Pinned || row.Pinned)
+        {
+            InsertRow(row);
+        }
+        else
+        {
+            StampShortcuts();
+            UpdateEmpty();
+        }
     }
 
 }

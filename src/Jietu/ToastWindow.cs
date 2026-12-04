@@ -394,11 +394,20 @@ public sealed class ToastWindow : IDisposable, IToastSink
                 _spin = (_spin + dt * 250f) % 360f;
             }
 
-            bool settled = MathF.Abs(_presence - _presenceTarget) <= 0.004f && MathF.Abs(_presenceVelocity) <= 0.06f;
+            bool widthSettled = !showing
+                || (MathF.Abs(_width - _widthTarget) <= 0.4f && MathF.Abs(_widthVelocity) <= 0.6f);
+            bool settled = MathF.Abs(_presence - _presenceTarget) <= 0.004f
+                && MathF.Abs(_presenceVelocity) <= 0.06f
+                && widthSettled;
             if (settled)
             {
                 _presence = _presenceTarget;
                 _presenceVelocity = 0f;
+                if (showing)
+                {
+                    _width = _widthTarget;
+                    _widthVelocity = 0f;
+                }
             }
 
             if (!showing && settled)
@@ -484,11 +493,21 @@ public sealed class ToastWindow : IDisposable, IToastSink
                 return;
             }
 
-            if (!IsVisible)
+            // 持 _lock 二次确认仍处于显示目标状态再 ShowWindow：避免 HideAsync 刚判为隐藏并放行截屏时，
+            // 正在绘制的帧反而把 Toast 重新顶回屏幕。
+            lock (_lock)
             {
-                NativeMethods.SetWindowPos(_hwnd, NativeMethods.HwndTopmost, x, y, w, h,
-                    NativeMethods.SwpNoActivate | NativeMethods.SwpShowWindow);
-                IsVisible = true;
+                if (_disposed || _presenceTarget <= 0.5f)
+                {
+                    return;
+                }
+
+                if (!IsVisible)
+                {
+                    NativeMethods.SetWindowPos(_hwnd, NativeMethods.HwndTopmost, x, y, w, h,
+                        NativeMethods.SwpNoActivate | NativeMethods.SwpShowWindow);
+                    IsVisible = true;
+                }
             }
         }
     }

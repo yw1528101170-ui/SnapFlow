@@ -187,9 +187,9 @@ internal static class LongShot
             }
         }
 
-        // 阈值保护：如果最小差异依然过大，视为无法有效对齐
-        const int maxAcceptableDiff = 20 * 24 * 3 * 64;
-        return bestScore > maxAcceptableDiff ? height : bestFine;
+        // 阈值保护：按每采样行均值衡量，避免小选区或大偏移量因采样行数少而被误偏爱。
+        const int maxAcceptableDiffPerRow = 24 * 3 * 64;
+        return bestScore > maxAcceptableDiffPerRow ? height : bestFine;
     }
 
     /// <summary>
@@ -206,6 +206,7 @@ internal static class LongShot
         var validSpan = Math.Max(1, endRow - startRow);
         var rowCount = Math.Min(20, validSpan);
 
+        var sampledRows = 0;
         for (var r = 0; r < rowCount; r++)
         {
             var y = startRow + (r * validSpan / rowCount);
@@ -215,6 +216,7 @@ internal static class LongShot
                 break;
             }
 
+            sampledRows++;
             // 水平采样：避开左右各 10%（排除右侧滚动条和左侧阴影干扰）
             for (var col = 2; col <= 22; col++)
             {
@@ -228,7 +230,7 @@ internal static class LongShot
             }
         }
 
-        return score;
+        return sampledRows > 0 ? score / sampledRows : int.MaxValue;
     }
 
     public static byte[] Join(List<byte[]> frames, List<int> skips, int width, int height, int total)

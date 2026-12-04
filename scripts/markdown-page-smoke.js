@@ -499,6 +499,15 @@ async function run() {
     assert(dlg.open === false, "关闭灯箱失败");
   });
 
+  await test("分隔线与普通文本不被误判为 YAML Front Matter", async () => {
+    const body = "---\n这里是一段普通正文段落，不是 YAML。\n\nNote: 示例说明\n---\n\n正文结尾";
+    hostMessage({ type: "setMarkdown", payload: body });
+    await wait(30);
+    hostMessage({ type: "getText" });
+    const textMsg = posted.filter((m) => m.type === "text").pop();
+    assert(textMsg && textMsg.payload.indexOf("普通正文段落") >= 0, "正文分隔线内容被误删");
+  });
+
   console.log(checks.join("\n"));
   console.log("posted:", posted.map((m) => m.type + (m.payload ? "=" + String(m.payload).slice(0, 16) : "")).join(" | "));
 }

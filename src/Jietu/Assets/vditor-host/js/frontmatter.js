@@ -13,7 +13,7 @@ export function splitFrontMatter(markdown) {
 
   const rawYaml = match[1];
   const entries = parseSimpleYaml(rawYaml);
-  if (entries.length === 0) {
+  if (!entries || entries.length === 0) {
     return { entries: [], body: markdown };
   }
 
@@ -50,8 +50,8 @@ function parseSimpleYaml(raw) {
 
     const kvMatch = line.match(/^([A-Za-z0-9_.\-\u4e00-\u9fa5]+)\s*:\s*(.*)$/);
     if (!kvMatch) {
-      flushList();
-      continue;
+      // 出现非 YAML 键值/注释/列表的普通文本行，视为文档正文分隔线而非 Front Matter。
+      return null;
     }
 
     flushList();

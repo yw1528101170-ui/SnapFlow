@@ -161,11 +161,12 @@ internal sealed class TrayMenuWindow : IDisposable
     private bool _trackingLeave;
     private bool _closed;
     private bool _running;
+    private bool _disposeRequested;
+    private bool _disposed;
     private TrayCommand _result = TrayCommand.None;
 
     private TrayMenuWindow()
     {
-        _active = this;
         _gdiplusAcquired = OverlayGdi.AcquireGdiplus();
 
         if (!_classRegistered)
@@ -195,6 +196,18 @@ internal sealed class TrayMenuWindow : IDisposable
             IntPtr.Zero,
             hInstance,
             IntPtr.Zero);
+
+        if (_hwnd == IntPtr.Zero)
+        {
+            if (_gdiplusAcquired)
+            {
+                OverlayGdi.ReleaseGdiplus();
+            }
+
+            return;
+        }
+
+        _active = this;
     }
 
     /// <summary>
@@ -237,6 +250,10 @@ internal sealed class TrayMenuWindow : IDisposable
         finally
         {
             _running = false;
+            if (_disposeRequested)
+            {
+                DisposeResources();
+            }
         }
     }
 
@@ -255,7 +272,7 @@ internal sealed class TrayMenuWindow : IDisposable
         _trackingLeave = false;
 
         NativeMethods.GetCursorPos(out var cursor);
-        _scale = ResolveScale(owner);
+        _scale = ResolveScaleForCursor(cursor, owner);
 
         var layout = TrayMenuRenderer.Measure(rows, (float)_scale);
         if (!_canvas.Ensure(layout.Width, layout.Height))
@@ -322,8 +339,16 @@ internal sealed class TrayMenuWindow : IDisposable
         return result;
     }
 
-    private double ResolveScale(IntPtr owner)
+    private static double ResolveScaleForCursor(in NativeMethods.Point cursor, IntPtr owner)
     {
+        var monitor = NativeMethods.MonitorFromPoint(cursor, NativeMethods.MonitorDefaultToNearest);
+        if (monitor != IntPtr.Zero
+            && NativeMethods.GetDpiForMonitor(monitor, 0, out var monitorDpi, out _) == 0
+            && monitorDpi >= 96)
+        {
+            return monitorDpi / 96.0;
+        }
+
         var dpi = owner != IntPtr.Zero ? NativeMethods.GetDpiForWindow(owner) : 0u;
         if (dpi == 0)
         {
@@ -738,11 +763,30 @@ internal sealed class TrayMenuWindow : IDisposable
     public void Dispose()
     {
         _closed = true;
+        _disposeRequested = true;
         Unhook(ref _mouseHook);
         Unhook(ref _keyboardHook);
         if (_hwnd != IntPtr.Zero)
         {
             NativeMethods.PostMessage(_hwnd, (uint)WmNull, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        if (!_running)
+        {
+            DisposeResources();
+        }
+    }
+
+    private void DisposeResources()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        if (_hwnd != IntPtr.Zero)
+        {
             NativeMethods.DestroyWindow(_hwnd);
             _hwnd = IntPtr.Zero;
         }
@@ -753,7 +797,10 @@ internal sealed class TrayMenuWindow : IDisposable
             OverlayGdi.ReleaseGdiplus();
         }
 
-        _active = null;
+        if (ReferenceEquals(_active, this))
+        {
+            _active = null;
+        }
     }
 }
 

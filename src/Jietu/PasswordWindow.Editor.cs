@@ -674,14 +674,13 @@ public sealed partial class PasswordWindow
 
     private void OnAccDelete(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        args.Handled = true;
         if (!_vault.IsUnlocked || _selectedId == null)
         {
             return;
         }
 
-        // 输入控件里的 Delete 是编辑键，只有焦点不在任何输入控件上时才删条目。
-        if (FocusManager.GetFocusedElement() is Microsoft.UI.Xaml.Controls.TextBox
+        // 输入控件里的 Delete 是编辑键，只有焦点不在任何输入控件上时才删条目，也不能提前吞掉按键。
+        if (FocusManager.GetFocusedElement(Root.XamlRoot) is Microsoft.UI.Xaml.Controls.TextBox
             or Microsoft.UI.Xaml.Controls.PasswordBox
             or Microsoft.UI.Xaml.Controls.ComboBox
             or Microsoft.UI.Xaml.Controls.NumberBox
@@ -690,6 +689,7 @@ public sealed partial class PasswordWindow
             return;
         }
 
+        args.Handled = true;
         OnDeleteEntry(this, new RoutedEventArgs());
     }
 }

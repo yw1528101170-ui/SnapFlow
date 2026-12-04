@@ -123,6 +123,14 @@ internal static class ScreenUtil
     /// <summary>获取指定窗口当前所在显示器的 DPI 缩放倍率（最小 1.0）。</summary>
     public static double WindowScale(IntPtr hwnd) => Math.Max(1.0, MonitorScale(IntPtr.Zero, hwnd));
 
+    /// <summary>获取鼠标当前所在显示器的 DPI 缩放倍率（最小 1.0）。</summary>
+    public static double CursorScale(IntPtr fallbackWindow = default)
+    {
+        NativeMethods.GetCursorPos(out var point);
+        var area = DisplayArea.GetFromPoint(new PointInt32(point.X, point.Y), DisplayAreaFallback.Nearest);
+        return Math.Max(1.0, MonitorScale(Win32Interop.GetMonitorFromDisplayId(area.DisplayId), fallbackWindow));
+    }
+
     /// <summary>把窗口物理像素尺寸按当前窗口 DPI 折算回 DIP，用于跨缩放屏幕持久化。</summary>
     public static (int Width, int Height) ToDipSize(IntPtr hwnd, int widthPx, int heightPx)
     {

@@ -76,8 +76,9 @@ public sealed partial class SettingsWindow : Window
         AppWindow.Resize(new SizeInt32(824, 648));
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.PreferredMinimumWidth = 760;
-            presenter.PreferredMinimumHeight = 560;
+            var scale = ScreenUtil.WindowScale(WinRT.Interop.WindowNative.GetWindowHandle(this));
+            presenter.PreferredMinimumWidth = (int)Math.Round(760 * scale);
+            presenter.PreferredMinimumHeight = (int)Math.Round(560 * scale);
         }
 
         AppWindow.Closing += (_, e) =>
@@ -618,15 +619,14 @@ public sealed partial class SettingsWindow : Window
         };
 
         ScrollViewer? revealed = null;
-        ScrollViewer? leaving = null;
+        ScrollViewer? leaving = _activePanel;
         int from = -1;
         int to = -1;
         for (int i = 0; i < panels.Length; i++)
         {
             var (panelTag, panel) = panels[i];
-            if (panel.Visibility == Visibility.Visible)
+            if (ReferenceEquals(panel, leaving))
             {
-                leaving = panel;
                 from = i;
             }
 
@@ -641,7 +641,18 @@ public sealed partial class SettingsWindow : Window
         int direction = to >= from ? 1 : -1;
         _activePanel = revealed;
 
-        if (leaving != null && leaving != revealed)
+        // 快速连点切页时可能有上一个未播完离场的旧面板，除本次 leaving/revealed 外一律立刻收起防叠层。
+        foreach (var (_, panel) in panels)
+        {
+            if (panel.Visibility == Visibility.Visible && !ReferenceEquals(panel, revealed) && !ReferenceEquals(panel, leaving))
+            {
+                panel.Visibility = Visibility.Collapsed;
+                Motion.Snap(panel, 1);
+                Motion.Prep(panel).TranslateY = 0;
+            }
+        }
+
+        if (leaving != null && !ReferenceEquals(leaving, revealed))
         {
             AnimatePanelOut(leaving, direction);
         }

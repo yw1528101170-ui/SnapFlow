@@ -7,6 +7,9 @@ namespace Jietu;
 /// <summary>SettingsWindow 的「密码库与浏览器自动填充集成」部分（partial）。</summary>
 public sealed partial class SettingsWindow
 {
+    private string? _lastConfiguredExtId;
+    private bool _lastBrowserIntegrationEnabled;
+
     /// <summary>从会话实时取状态（打开/锁定随时可能变化，每次进页都刷新）。</summary>
     private void RefreshVaultSection()
     {
@@ -155,6 +158,8 @@ public sealed partial class SettingsWindow
         }
 
         var enabled = regEnabled && hostEnabled;
+        _lastConfiguredExtId = configuredId;
+        _lastBrowserIntegrationEnabled = enabled;
 
         // 回填已关联的 ID：输入框没在编辑中时才覆盖，避免打断正在输入的用户。
         if (VaultExtIdBox.FocusState == FocusState.Unfocused && !string.IsNullOrEmpty(configuredId))
@@ -181,8 +186,7 @@ public sealed partial class SettingsWindow
         // ID 手填这类兜底路径收进默认折叠的「手动配置」。
         VaultBrowserGuide.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
         VaultTopDisableButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        VaultBrowserEnableButton.IsEnabled = !enabled || (!string.IsNullOrWhiteSpace(VaultExtIdBox.Text)
-            && !string.Equals(VaultExtIdBox.Text.Trim(), configuredId, StringComparison.OrdinalIgnoreCase));
+        UpdateVaultEnableButtonState();
 
         // 浏览器检测行：装了哪个浏览器就显示哪一行。
         VaultChromeRow.Visibility = browsers.Any(b => b.Id == "chrome") ? Visibility.Visible : Visibility.Collapsed;
@@ -234,14 +238,19 @@ public sealed partial class SettingsWindow
         }
 
         var id = BrowserIntegration.ComputeUnpackedExtensionId(folder);
+        if (!ApplyAndSave(vaultBrowserIntegration: true))
+        {
+            return;
+        }
+
         var error = BrowserIntegration.Enable(id);
         if (error != null)
         {
+            ApplyAndSave(vaultBrowserIntegration: false);
             ShowError(error);
             return;
         }
 
-        ApplyAndSave(vaultBrowserIntegration: true);
         RefreshBrowserIntegrationState();
 
         var target = browserId switch
@@ -357,7 +366,32 @@ public sealed partial class SettingsWindow
             return;
         }
 
-        System.Diagnostics.Process.Start("explorer.exe", folder);
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", folder)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex);
+            ShowError("无法打开扩展文件夹：" + ex.Message);
+        }
+    }
+
+    private void OnVaultExtIdChanged(object sender, TextChangedEventArgs e) => UpdateVaultEnableButtonState();
+
+    private void UpdateVaultEnableButtonState()
+    {
+        if (VaultBrowserEnableButton is null || VaultExtIdBox is null)
+        {
+            return;
+        }
+
+        VaultBrowserEnableButton.IsEnabled = !_lastBrowserIntegrationEnabled
+            || (!string.IsNullOrWhiteSpace(VaultExtIdBox.Text)
+                && !string.Equals(VaultExtIdBox.Text.Trim(), _lastConfiguredExtId, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>兼容粘贴完整 chrome-extension:// 链接或带空白的 ID。</summary>

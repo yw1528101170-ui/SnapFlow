@@ -42,6 +42,9 @@ public sealed partial class VaultSession : IDisposable
 
     /// <summary>改主密码期间禁止捕获新快照：否则旧密钥的快照会在新文件写完后把旧内容写回去。</summary>
     private volatile bool _suspendCapture;
+    private volatile bool _disposed;
+
+    internal bool IsBusyChangingPassword => _suspendCapture;
 
     /// <summary>锁屏广播的订阅句柄（存起来才能退订——lambda 每次都是新实例）。</summary>
     private Action? _sessionLockedHandler;
@@ -108,12 +111,24 @@ public sealed partial class VaultSession : IDisposable
     /// </summary>
     public async Task<VaultUnlockOutcome> TryUnlockAsync(string masterPassword)
     {
+        if (_disposed)
+        {
+            return new VaultUnlockOutcome(
+                false, VaultOpenStatus.IoFailed, VaultMessages.UnlockFailedTitle, "密码库会话已关闭", null, VaultBlockKind.None);
+        }
+
         if (IsUnlocked)
         {
             return VaultUnlockOutcome.Success;
         }
 
         var read = await Task.Run(() => VaultStore.Read(_vaultPath));
+        if (_disposed)
+        {
+            return new VaultUnlockOutcome(
+                false, VaultOpenStatus.IoFailed, VaultMessages.UnlockFailedTitle, "密码库会话已关闭", null, VaultBlockKind.None);
+        }
+
         if (ApplyClassification(read, createCorruptBackup: true) is { } blocked)
         {
             return blocked;
@@ -161,6 +176,13 @@ public sealed partial class VaultSession : IDisposable
             return MapFailure(opened);
         }
 
+        if (_disposed)
+        {
+            key?.Dispose();
+            return new VaultUnlockOutcome(
+                false, VaultOpenStatus.IoFailed, VaultMessages.UnlockFailedTitle, "密码库会话已关闭", null, VaultBlockKind.None);
+        }
+
         Adopt(read.Header, opened.Data!, key!);
         return VaultUnlockOutcome.Success;
     }
@@ -171,8 +193,18 @@ public sealed partial class VaultSession : IDisposable
     /// </summary>
     public async Task CreateAsync(string masterPassword)
     {
-        _data = null;
+        ValidateMasterPassword(masterPassword);
+        if (_disposed)
+        {
+            throw new ObjectDisposedException(nameof(VaultSession));
+        }
+
         var existingRead = await Task.Run(() => VaultStore.Read(_vaultPath));
+        if (_disposed)
+        {
+            throw new ObjectDisposedException(nameof(VaultSession));
+        }
+
         ApplyClassification(existingRead, createCorruptBackup: false);
         if (Exists)
         {
@@ -191,7 +223,7 @@ public sealed partial class VaultSession : IDisposable
             }
         }
 
-        ValidateMasterPassword(masterPassword);
+        _data = null;
 
         var header = VaultKdfPolicy.NewVaultHeader();
         var data = VaultDefaults.NewData();
@@ -319,12 +351,25 @@ public sealed partial class VaultSession : IDisposable
                 await Task.Run(() => VaultStore.Save(_vaultPath, file, ct), ct).ConfigureAwait(true);
                 progress?.Report(100);
 
+                if (_disposed)
+                {
+                    return;
+                }
+
                 // 只有文件已经原子替换成功，才允许换内存里的密钥；
                 // 若等待期间会话已被锁定（_data == null / _state != Unlocked），绝不能把新密钥挂到已锁定会话上。
-                await _keyGate.WaitAsync(CancellationToken.None).ConfigureAwait(true);
                 try
                 {
-                    if (_data == null || _state != VaultState.Unlocked)
+                    await _keyGate.WaitAsync(CancellationToken.None).ConfigureAwait(true);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+
+                try
+                {
+                    if (_disposed || _data == null || _state != VaultState.Unlocked)
                     {
                         return;
                     }
@@ -458,6 +503,11 @@ public sealed partial class VaultSession : IDisposable
     /// </summary>
     public async Task LockAsync(CancellationToken ct = default)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         try
         {
             await _scheduler.FlushAsync(ct).ConfigureAwait(true);
@@ -468,10 +518,26 @@ public sealed partial class VaultSession : IDisposable
             Log.Info("密码库：锁定前落盘失败：" + ex.Message);
         }
 
-        await _keyGate.WaitAsync(CancellationToken.None).ConfigureAwait(true);
+        if (_disposed)
+        {
+            return;
+        }
+
         try
         {
-            LockCore();
+            await _keyGate.WaitAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!_disposed)
+            {
+                LockCore();
+            }
         }
         finally
         {
@@ -568,6 +634,12 @@ public sealed partial class VaultSession : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
         // 退出前尽力把最后一次编辑落盘（无未落盘编辑时跳过重加密与备份轮转）。
         // 这里不能 await FlushAsync（Dispose 在 UI 线程，捕获快照要回 UI 线程 ⇒ 死锁），
         // 所以在 HasUnsavedChanges 时同步写一次；写失败不阻断退出，但会记日志。
@@ -605,6 +677,12 @@ public sealed partial class VaultSession : IDisposable
     /// <summary>接管一次成功的解锁：换密钥、设状态、起空闲计时、通知 UI。</summary>
     private void Adopt(VaultHeader header, VaultData data, VaultKey key)
     {
+        if (_disposed)
+        {
+            key.Dispose();
+            return;
+        }
+
         _key?.Dispose();
         _key = key;
         Interlocked.Increment(ref _keyGeneration);

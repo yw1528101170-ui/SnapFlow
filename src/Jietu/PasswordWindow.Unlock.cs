@@ -45,7 +45,7 @@ public sealed partial class PasswordWindow
         EntryList.ItemsSource = null;
         _rows.Clear();
 
-        var exists = _vault.Exists && _vault.State != VaultState.Missing;
+        var exists = CanUnlockExisting;
         var hasHello = exists && _vault.HasHelloBlob;
         UnlockTitle.Text = exists ? "输入主密码解锁" : "创建密码库";
         // 页头只留一句定位句：卡片里不再重复一遍「主密码无法找回」，避免两处说同一件事。
@@ -265,7 +265,7 @@ public sealed partial class PasswordWindow
         }
 
         HideUnlockMessage();
-        if (_vault.Exists)
+        if (CanUnlockExisting)
         {
             await UnlockWithPasswordAsync(password);
         }
@@ -340,10 +340,12 @@ public sealed partial class PasswordWindow
         }
     }
 
+    private bool CanUnlockExisting => _vault.Exists && _vault.State != VaultState.Missing;
+
     private void SetUnlockBusy(bool busy)
     {
         _unlocking = busy;
-        var exists = _vault.Exists;
+        var exists = CanUnlockExisting;
         UnlockButton.IsEnabled = !busy;
         UnlockButton.Content = busy
             ? (exists ? "正在解锁…" : "正在创建…")

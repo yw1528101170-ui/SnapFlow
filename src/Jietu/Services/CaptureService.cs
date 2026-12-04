@@ -43,8 +43,8 @@ internal static class CaptureService
     private static uint _stagingFormat;
     private static long _skipGdiUntil;
     private static int _gdiBlankStreak;
-    private static long _skipDxgiUntil;
-    private static int _dxgiMissStreak;
+    private static readonly Dictionary<IntPtr, long> SkipDxgiUntilByMonitor = new();
+    private static readonly Dictionary<IntPtr, int> DxgiMissStreakByMonitor = new();
     private static bool _dupWarm;
     private static Timer? _idleTimer;
     private static long _lastGrabTicks;
@@ -275,24 +275,30 @@ internal static class CaptureService
         {
             // 首选桌面复制：它是一次 GPU 回读，实测 1440p 热态 16ms；
             // 而 GDI 的屏幕 BitBlt 要 28ms（耗时严格随像素线性增长，且与 DC 来源、CAPTUREBLT 无关）。
-            // 连续三次拿不到帧就退避十分钟，避免在受保护内容 / 驱动异常时每次截图都白试一遍。
-            if (Environment.TickCount64 >= _skipDxgiUntil)
+            // 按显示器独立统计退避，避免副屏/扩展坞触发连坐禁用主屏的桌面复制。
+            var skipUntil = SkipDxgiUntilByMonitor.GetValueOrDefault(monitor.Handle);
+            if (Environment.TickCount64 >= skipUntil)
             {
                 try
                 {
                     var fast = CaptureWithDxgi(monitor);
                     if (fast != null)
                     {
-                        _dxgiMissStreak = 0;
+                        DxgiMissStreakByMonitor[monitor.Handle] = 0;
                         ArmDuplicationIdleRelease();
                         return new Grab(fast.Value, "桌面复制");
                     }
 
-                    if (++_dxgiMissStreak >= 3)
+                    var streak = DxgiMissStreakByMonitor.GetValueOrDefault(monitor.Handle) + 1;
+                    if (streak >= 3)
                     {
-                        _skipDxgiUntil = Environment.TickCount64 + 600_000;
-                        _dxgiMissStreak = 0;
-                        Log.Info("桌面复制连续拿不到画面，接下来十分钟改用 GDI");
+                        SkipDxgiUntilByMonitor[monitor.Handle] = Environment.TickCount64 + 600_000;
+                        DxgiMissStreakByMonitor[monitor.Handle] = 0;
+                        Log.Info("桌面复制连续拿不到画面，接下来十分钟该显示器改用 GDI");
+                    }
+                    else
+                    {
+                        DxgiMissStreakByMonitor[monitor.Handle] = streak;
                     }
                 }
                 catch (Exception ex)
@@ -448,9 +454,13 @@ internal static class CaptureService
             pool.FrameArrived -= OnFrame;
             if (finished != completion.Task)
             {
-                // 超时后没人再 await completion.Task：先把 TCS 置为结束（取消），
-                // 后台任务稍后 TrySetException 会返回 false，避免异常无人观察变成 UnobservedTaskException。
-                completion.TrySetCanceled();
+                // 超时后没人再 await completion.Task：先把 TCS 置为结束（取消）；
+                // 若最后一刻 OnFrame 抢先完成了 bitmapResult，立刻补释放避免原生表面泄漏。
+                if (!completion.TrySetCanceled() && completion.Task.IsCompletedSuccessfully)
+                {
+                    completion.Task.Result.Dispose();
+                }
+
                 throw new TimeoutException("截屏超时。");
             }
 

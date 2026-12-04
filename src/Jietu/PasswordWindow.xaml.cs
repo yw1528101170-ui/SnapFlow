@@ -115,8 +115,12 @@ public sealed partial class PasswordWindow : Window
         };
 
         // 空闲/锁屏/睡眠/托盘/桥都会触发 Locked（全部在 UI 线程回调）：
-        // 立即切回解锁视图并清空编辑器，明文不能在锁定后还留在界面上。
-        _vault.Locked += () => DispatcherQueue.TryEnqueue(RefreshState);
+        // 立即关掉可能含解密明细的模态框并切回解锁视图，明文不能在锁定后还留在界面上。
+        _vault.Locked += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            _activeDialog?.Hide();
+            RefreshState();
+        });
 
         // 主题切换后分段控件的文字色要跟着换（选中的主/次文字色是主题资源，重取一次即可）。
         Root.ActualThemeChanged += (_, _) =>

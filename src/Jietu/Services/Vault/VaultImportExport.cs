@@ -24,7 +24,7 @@ public static class VaultImportExport
             throw new InvalidOperationException(VaultMessages.ImportTextTooLarge(bytes));
         }
 
-        var rows = ParseCsvRows(text);
+        var rows = ParseCsvRows(text, VaultLimits.MaxImportEntries + 1);
         if (rows.Count == 0)
         {
             return [];
@@ -274,12 +274,29 @@ public static class VaultImportExport
 
     // ---------------- CSV 基础解析（RFC 4180：引号、逗号、换行转义） ----------------
 
-    internal static List<List<string>> ParseCsvRows(string text)
+    internal static List<List<string>> ParseCsvRows(string text, int maxDataRows = int.MaxValue)
     {
         var rows = new List<List<string>>();
         var field = new StringBuilder();
         var row = new List<string>();
         var inQuotes = false;
+
+        void CommitRow()
+        {
+            if (rows.Count > 0 && row.All(string.IsNullOrWhiteSpace))
+            {
+                row = [];
+                return;
+            }
+
+            rows.Add(row);
+            row = [];
+            if (maxDataRows < int.MaxValue && rows.Count - 1 > maxDataRows)
+            {
+                throw new InvalidOperationException(VaultMessages.ImportTooManyEntries(rows.Count - 1));
+            }
+        }
+
         for (var i = 0; i < text.Length; i++)
         {
             var ch = text[i];
@@ -320,8 +337,7 @@ public static class VaultImportExport
 
                 row.Add(field.ToString());
                 field.Clear();
-                rows.Add(row);
-                row = [];
+                CommitRow();
             }
             else
             {
@@ -333,7 +349,7 @@ public static class VaultImportExport
         if (field.Length > 0 || row.Count > 0)
         {
             row.Add(field.ToString());
-            rows.Add(row);
+            CommitRow();
         }
 
         return rows;

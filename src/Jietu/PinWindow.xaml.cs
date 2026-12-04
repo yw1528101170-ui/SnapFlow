@@ -54,6 +54,7 @@ public sealed partial class PinWindow : Window
     private Storyboard? _ghostBreath;
     private int _hudToken;
     private int _barToken;
+    private int _ghostEpoch;
     private bool _closed;
     private bool? _barBottomCentered;
     private int _layoutWidth = -1;
@@ -185,6 +186,7 @@ public sealed partial class PinWindow : Window
     public void SetGhost(bool ghost)
     {
         _isGhost = ghost;
+        var epoch = ++_ghostEpoch;
 
         if (ghost)
         {
@@ -210,7 +212,13 @@ public sealed partial class PinWindow : Window
             GhostGlow.Visibility = Visibility.Collapsed;
             GhostGlow.Opacity = 0.7;
             GhostDot.Opacity = 1;
-            Fade(GhostIndicator, GhostIndicator.Opacity, 0, 160, () => GhostIndicator.Visibility = Visibility.Collapsed);
+            Fade(GhostIndicator, GhostIndicator.Opacity, 0, 160, () =>
+            {
+                if (epoch == _ghostEpoch)
+                {
+                    GhostIndicator.Visibility = Visibility.Collapsed;
+                }
+            });
             ShowHud("已恢复鼠标交互");
         }
 
@@ -237,7 +245,7 @@ public sealed partial class PinWindow : Window
 
         var area = ScreenUtil.CursorWorkArea();
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        var scale = ScreenUtil.WindowScale(hwnd);
+        var scale = ScreenUtil.CursorScale(hwnd);
         var width = Math.Max(160, (int)Math.Round(340 * scale));
         var height = Math.Max(120, (int)Math.Round(240 * scale));
         _baseWidth = width;
@@ -266,16 +274,37 @@ public sealed partial class PinWindow : Window
         _pickCache = null;
         var bytes = preloadedBytes ?? File.ReadAllBytes(path);
         var image = new BitmapImage();
+        var hasSize = ImageBytes.TryReadImageSize(bytes, out var parsedWidth, out var parsedHeight);
         // 先把文件字节读入内存流再解码；等待 ImageOpened / ImageFailed 再释放，避免异步解码途中流提前销毁也避免长期泄漏。
         var source = new MemoryStream(bytes);
-        image.ImageOpened += (_, _) => source.Dispose();
+        image.ImageOpened += (_, _) =>
+        {
+            source.Dispose();
+            if (!hasSize && !_closed && image.PixelWidth > 0 && image.PixelHeight > 0)
+            {
+                ApplyFittedImageDimensions(image.PixelWidth, image.PixelHeight);
+                UpdateBarLayout();
+                UpdateStatusText();
+            }
+        };
         image.ImageFailed += (_, _) => source.Dispose();
         image.SetSource(source.AsRandomAccessStream());
 
         Picture.Source = image;
-        var hasPngSize = ImageBytes.TryReadPngSize(bytes, out var parsedWidth, out var parsedHeight);
-        var pixelWidth = Math.Max(1, hasPngSize ? parsedWidth : image.PixelWidth);
-        var pixelHeight = Math.Max(1, hasPngSize ? parsedHeight : image.PixelHeight);
+        var pixelWidth = hasSize ? parsedWidth : Math.Max(320, image.PixelWidth);
+        var pixelHeight = hasSize ? parsedHeight : Math.Max(220, image.PixelHeight);
+        ApplyFittedImageDimensions(pixelWidth, pixelHeight);
+        UpdateBarLayout();
+        UpdateStatusText();
+        Activate();
+        PlayAppear();
+        Root.Focus(FocusState.Programmatic);
+    }
+
+    private void ApplyFittedImageDimensions(int pixelWidth, int pixelHeight)
+    {
+        pixelWidth = Math.Max(1, pixelWidth);
+        pixelHeight = Math.Max(1, pixelHeight);
         _aspect = pixelWidth / (double)pixelHeight;
         var area = ScreenUtil.CursorWorkArea();
         var maxWidth = Math.Max(160, (int)(area.Width * 0.86));
@@ -295,11 +324,6 @@ public sealed partial class PinWindow : Window
         var x = area.X + Math.Max(0, (area.Width - width) / 2);
         var y = area.Y + Math.Max(0, (area.Height - height) / 2);
         Fit(x, y, width, height);
-        UpdateBarLayout();
-        UpdateStatusText();
-        Activate();
-        PlayAppear();
-        Root.Focus(FocusState.Programmatic);
     }
 
     // ===== 入场：Quick Look 式轻微回弹落定 =====

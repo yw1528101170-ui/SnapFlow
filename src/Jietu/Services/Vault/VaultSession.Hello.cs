@@ -79,6 +79,13 @@ public sealed partial class VaultSession
     {
         ArgumentNullException.ThrowIfNull(key);
 
+        if (_disposed)
+        {
+            key.Dispose();
+            return new VaultUnlockOutcome(
+                false, VaultOpenStatus.IoFailed, VaultMessages.UnlockFailedTitle, "密码库会话已关闭", null, VaultBlockKind.None);
+        }
+
         if (IsUnlocked)
         {
             key.Dispose();
@@ -88,6 +95,12 @@ public sealed partial class VaultSession
         try
         {
             var read = await Task.Run(() => VaultStore.Read(_vaultPath));
+            if (_disposed)
+            {
+                return new VaultUnlockOutcome(
+                    false, VaultOpenStatus.IoFailed, VaultMessages.UnlockFailedTitle, "密码库会话已关闭", null, VaultBlockKind.None);
+            }
+
             if (ApplyClassification(read, createCorruptBackup: true) is { } blocked)
             {
                 return blocked;
@@ -97,6 +110,12 @@ public sealed partial class VaultSession
             if (!opened.Ok)
             {
                 return MapFailure(opened);
+            }
+
+            if (_disposed)
+            {
+                return new VaultUnlockOutcome(
+                    false, VaultOpenStatus.IoFailed, VaultMessages.UnlockFailedTitle, "密码库会话已关闭", null, VaultBlockKind.None);
             }
 
             Adopt(read.Header, opened.Data!, key);

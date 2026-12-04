@@ -883,6 +883,7 @@
                                                            Text="扩展 ID 可点「自动填入」按扩展文件夹路径计算，也可从浏览器扩展页复制粘贴。"/>
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                     <TextBox x:Name="VaultExtIdBox" PlaceholderText="扩展 ID（点「自动填入」可免复制）"
+                                                             TextChanged="OnVaultExtIdChanged"
                                                              CornerRadius="{StaticResource RadiusButton}" FontSize="12"/>
                                                     <Button x:Name="VaultDetectButton" Grid.Column="1" Content="自动填入" Style="{StaticResource GlassButtonStyle}"
                                                             Click="OnVaultDetectExtensionId" CornerRadius="{StaticResource RadiusButton}"

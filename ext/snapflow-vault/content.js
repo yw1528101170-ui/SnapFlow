@@ -26,29 +26,38 @@
         return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
     }
 
-    // 单次深度遍历同时收集密码框与可见文本框，避免在复杂页面重复扫 * 两遍。
+    // 单次深度遍历按真实文档顺序同时收集密码框与可见文本框（含 Shadow DOM），避免跨子树乱序。
     function collectInputsDeep(root, passwordInput) {
         const passwords = [];
         const texts = [];
-        const stack = [root];
-        while (stack.length > 0) {
-            const scope = stack.pop();
-            if (!scope || !scope.querySelectorAll) continue;
-            for (const el of scope.querySelectorAll("*")) {
+        const ordered = [];
+
+        function traverse(scope) {
+            if (!scope || !scope.children) return;
+            for (const el of scope.children) {
                 if (el.tagName === "INPUT") {
                     const type = (el.getAttribute("type") || "").toLowerCase();
                     if (type === "password") {
-                        if (isVisibleInput(el)) passwords.push(el);
+                        if (isVisibleInput(el)) {
+                            passwords.push(el);
+                            ordered.push(el);
+                        }
                     } else if (el !== passwordInput && (type === "text" || type === "email" || type === "" || type === "tel")) {
-                        if (isVisibleInput(el)) texts.push(el);
+                        if (isVisibleInput(el)) {
+                            texts.push(el);
+                            ordered.push(el);
+                        }
                     }
                 }
                 if (el.shadowRoot) {
-                    stack.push(el.shadowRoot);
+                    traverse(el.shadowRoot);
                 }
+                traverse(el);
             }
         }
-        return { passwords, texts };
+
+        traverse(root);
+        return { passwords, texts, ordered };
     }
 
     // 密码框所在范围内可见、可用的文本类输入框候选（不含密码框本身）。
@@ -67,14 +76,24 @@
 
     // 找用户名输入框，两条规则按优先级：
     // ① 语义匹配：autocomplete 指明 username/email，或 name/id 含 user/email/account/login 等词；
-    // ② DOM 顺序上离密码框最近的**前序**文本框（登录表单的用户名几乎总在密码框上方）。
-    // 不能笼统取"最后一个"：密码框不在 form 内时范围是全文档，页面底部的搜索框/订阅邮箱会误中。
-    function findUsernameInput(passwordInput, rootTexts) {
+    // ② 文档前序（兼容同 DOM 与 Shadow DOM）上离密码框最近的文本框（登录表单用户名通常在密码框上方）。
+    function findUsernameInput(passwordInput, rootTexts, orderedInputs) {
         const form = passwordInput.closest("form");
         const candidates = form ? textCandidates(form, passwordInput) : rootTexts.filter(el => el !== passwordInput);
 
         const semantic = pickSemanticUsername(candidates);
         if (semantic) return semantic;
+
+        if (!form && Array.isArray(orderedInputs)) {
+            const passIdx = orderedInputs.indexOf(passwordInput);
+            if (passIdx >= 0) {
+                for (let i = passIdx - 1; i >= 0; i--) {
+                    if (candidates.includes(orderedInputs[i])) {
+                        return orderedInputs[i];
+                    }
+                }
+            }
+        }
 
         let best = null;
         for (const el of candidates) {
@@ -92,7 +111,7 @@
             return { ok: false, error: "页面来源已变化，已取消填充。" };
         }
 
-        const { passwords, texts } = collectInputsDeep(document, null);
+        const { passwords, texts, ordered } = collectInputsDeep(document, null);
         if (passwords.length === 0) {
             const standaloneUser = pickSemanticUsername(texts);
             if (username && standaloneUser) {
@@ -103,7 +122,7 @@
             return { ok: false, error: "页面上没有找到可见的密码或登录账号输入框" };
         }
 
-        const usernameInput = findUsernameInput(passwords[0], texts);
+        const usernameInput = findUsernameInput(passwords[0], texts, ordered);
         let filledUsername = false;
         if (username && usernameInput) {
             setNativeValue(usernameInput, username);

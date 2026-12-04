@@ -33,7 +33,7 @@ internal static class BarcodeService
 
     public static BarcodeResult? Scan(byte[] bgraPixels, int width, int height)
     {
-        if (bgraPixels.Length < width * height * 4 || width <= 0 || height <= 0)
+        if (width <= 0 || height <= 0 || bgraPixels.Length < (long)width * height * 4)
         {
             return null;
         }

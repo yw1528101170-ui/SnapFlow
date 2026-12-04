@@ -287,6 +287,15 @@ internal sealed class TrayIcon : IDisposable
         var screen = NativeMethods.GetDC(IntPtr.Zero);
         var color = NativeMethods.CreateDIBSection(screen, ref info, 0, out var bits, IntPtr.Zero, 0);
         NativeMethods.ReleaseDC(IntPtr.Zero, screen);
+        if (color == IntPtr.Zero || bits == IntPtr.Zero)
+        {
+            if (color != IntPtr.Zero)
+            {
+                NativeMethods.DeleteObject(color);
+            }
+
+            return IntPtr.Zero;
+        }
         var pixels = new byte[size * size * 4];
         for (var y = 0; y < size; y++)
         {

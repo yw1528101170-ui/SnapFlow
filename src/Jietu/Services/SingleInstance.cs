@@ -35,6 +35,8 @@ internal static class SingleInstance
         {
             if (!_mutex.WaitOne(0))
             {
+                _mutex.Dispose();
+                _mutex = null;
                 return false;
             }
         }
@@ -130,8 +132,7 @@ internal static class SingleInstance
             {
                 pipe = CreatePipe();
                 await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
-                using var reader = new StreamReader(pipe, Encoding.UTF8);
-                var arg = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                var arg = await ReadBoundedLineAsync(pipe, 8192, ct).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(arg) && !_stop)
                 {
                     callback(arg.Trim());
@@ -151,6 +152,36 @@ internal static class SingleInstance
                 pipe?.Dispose();
             }
         }
+    }
+
+    private static async Task<string?> ReadBoundedLineAsync(Stream stream, int maxChars, CancellationToken ct)
+    {
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true);
+        var buffer = new char[maxChars + 1];
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(total, buffer.Length - total), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            var newline = Array.IndexOf(buffer, '\n', 0, total);
+            if (newline >= 0)
+            {
+                total = newline;
+                break;
+            }
+        }
+
+        if (total > maxChars)
+        {
+            return null;
+        }
+
+        return new string(buffer, 0, total).TrimEnd('\r');
     }
 
     private static NamedPipeServerStream CreatePipe()

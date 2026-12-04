@@ -47,8 +47,14 @@ public sealed partial class PasswordWindow
                 return;
             }
 
+            if (!_vault.IsUnlocked || _vault.Data == null)
+            {
+                _host.Toast.Show("密码库已锁定，导入已取消");
+                return;
+            }
+
             var entries = VaultImportExport.ToEntries(rows);
-            var added = VaultImportExport.MergeInto(_vault.Data!, entries);
+            var added = VaultImportExport.MergeInto(_vault.Data, entries);
             if (added > 0)
             {
                 // 导入是大批量写入：用 Flush 立刻落盘，别留给防抖窗口（用户此时最怕"导完就崩"）。
@@ -166,8 +172,14 @@ public sealed partial class PasswordWindow
                     return;
             }
 
+            if (!_vault.IsUnlocked || _vault.Data == null)
+            {
+                _host.Toast.Show("密码库已锁定，恢复已取消");
+                return;
+            }
+
             var backupData = opened.Data!;
-            var added = VaultImportExport.MergeInto(_vault.Data!, backupData.Entries);
+            var added = VaultImportExport.MergeInto(_vault.Data, backupData.Entries);
             if (added > 0)
             {
                 // 同导入：恢复完立刻落盘，不让数据停在防抖窗口里。
@@ -386,6 +398,7 @@ public sealed partial class PasswordWindow
 
         using var cancellation = new CancellationTokenSource();
         busyDialog.CloseButtonClick += (_, _) => cancellation.Cancel();
+        busyDialog.Closed += (_, _) => cancellation.Cancel();
 
         _activeDialog = busyDialog;
         var showTask = busyDialog.ShowAsync().AsTask();

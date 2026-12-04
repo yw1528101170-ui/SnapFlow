@@ -140,3 +140,56 @@ public sealed class FileDropTests
         Assert.Empty(FileDrop.Parse(new byte[5]));
     }
 }
+
+public sealed class ImageAndBarcodeSafetyTests
+{
+    [Fact]
+    public void TryReadImageSize_ParsesPngBmpGifJpegAndWebpDimensions()
+    {
+        // PNG 640x480
+        var png = new byte[24];
+        new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }.CopyTo(png, 0);
+        new byte[] { (byte)'I', (byte)'H', (byte)'D', (byte)'R' }.CopyTo(png, 12);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(png.AsSpan(16, 4), 640);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(png.AsSpan(20, 4), 480);
+        Assert.True(ImageBytes.TryReadImageSize(png, out var pw, out var ph));
+        Assert.Equal((640, 480), (pw, ph));
+
+        // BMP 320x240 top-down (-240)
+        var bmp = new byte[26];
+        bmp[0] = (byte)'B';
+        bmp[1] = (byte)'M';
+        BitConverter.GetBytes(40).CopyTo(bmp, 14);
+        BitConverter.GetBytes(320).CopyTo(bmp, 18);
+        BitConverter.GetBytes(-240).CopyTo(bmp, 22);
+        Assert.True(ImageBytes.TryReadImageSize(bmp, out var bw, out var bh));
+        Assert.Equal((320, 240), (bw, bh));
+
+        // GIF89a 128x96
+        var gif = new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 0x80, 0x00, 0x60, 0x00 };
+        Assert.True(ImageBytes.TryReadImageSize(gif, out var gw, out var gh));
+        Assert.Equal((128, 96), (gw, gh));
+
+        // JPEG SOF0 800x600 (segLen = 11 => 2+2+1+2+2+1+3 = 13 + 2 SOI = 15 bytes)
+        var jpg = new byte[] { 0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x02, 0x58, 0x03, 0x20, 0x01, 0x01, 0x11, 0x00 };
+        Assert.True(ImageBytes.TryReadImageSize(jpg, out var jw, out var jh));
+        Assert.Equal((800, 600), (jw, jh));
+
+        // WebP VP8X 1024x768
+        var webp = new byte[30];
+        System.Text.Encoding.ASCII.GetBytes("RIFF").CopyTo(webp, 0);
+        System.Text.Encoding.ASCII.GetBytes("WEBP").CopyTo(webp, 8);
+        System.Text.Encoding.ASCII.GetBytes("VP8X").CopyTo(webp, 12);
+        webp[24] = 0xFF; webp[25] = 0x03; webp[26] = 0x00; // 1023 -> 1024
+        webp[27] = 0xFF; webp[28] = 0x02; webp[29] = 0x00; // 767 -> 768
+        Assert.True(ImageBytes.TryReadImageSize(webp, out var ww, out var wh));
+        Assert.Equal((1024, 768), (ww, wh));
+    }
+
+    [Fact]
+    public void BarcodeService_Scan_RejectsOverflowingDimensionsSafely()
+    {
+        Assert.Null(BarcodeService.Scan(new byte[4], 65536, 32768));
+        Assert.Null(BarcodeService.Scan(new byte[4], 0, 100));
+    }
+}

@@ -116,7 +116,7 @@ internal static class WindowPicker
             }
         }
 
-        levels.Sort(static (left, right) => (left.Width * left.Height).CompareTo(right.Width * right.Height));
+        levels.Sort(static (left, right) => ((long)left.Width * left.Height).CompareTo((long)right.Width * right.Height));
         if (!levels.Exists(item => Near(item, parent)))
         {
             levels.Add(parent);

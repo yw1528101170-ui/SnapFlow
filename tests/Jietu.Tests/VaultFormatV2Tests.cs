@@ -324,4 +324,80 @@ public sealed class VaultFormatV2Tests
         Assert.Equal(292, System.Runtime.InteropServices.Marshal.SizeOf<FrameRateMeter.TimingInfo>());
         Assert.Equal(180, (int)System.Runtime.InteropServices.Marshal.OffsetOf<FrameRateMeter.TimingInfo>(nameof(FrameRateMeter.TimingInfo.CFramesDisplayed)));
     }
+
+    [Fact]
+    public void ParseCsv_RejectsOverLimitBeforeFullMaterialization()
+    {
+        var sb = new StringBuilder("title,url,username,password\n");
+        for (var i = 0; i < VaultLimits.MaxImportEntries + 5; i++)
+        {
+            sb.Append("site,https://a.example,u,p\n");
+        }
+
+        Assert.Throws<InvalidOperationException>(() => VaultImportExport.ParseCsv(sb.ToString()));
+    }
+
+    [Fact]
+    public void LongShot_FindFresh_AlignsShortRegionWithoutMaxOffsetBias()
+    {
+        const int w = 100;
+        const int h = 80;
+        const int shift = 24;
+        var prev = new byte[w * h * 4];
+        var next = new byte[w * h * 4];
+
+        static byte RowTone(int srcY, int x, int ch) => (byte)((srcY * 17 + x * 3 + ch * 53) & 0xFF);
+
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var off = (y * w + x) * 4;
+                prev[off] = RowTone(y, x, 0);
+                prev[off + 1] = RowTone(y, x, 1);
+                prev[off + 2] = RowTone(y, x, 2);
+                prev[off + 3] = 255;
+
+                next[off] = RowTone(y + shift, x, 0);
+                next[off + 1] = RowTone(y + shift, x, 1);
+                next[off + 2] = RowTone(y + shift, x, 2);
+                next[off + 3] = 255;
+            }
+        }
+
+        var detected = LongShot.FindFresh(prev, next, w, h);
+        Assert.InRange(detected, shift - 1, shift + 1);
+    }
+
+    [Fact]
+    public async Task VaultSaveScheduler_FlushAsync_CompletesAcrossConcurrentRequests()
+    {
+        var saves = 0;
+        using var gate = new SemaphoreSlim(0, 1);
+        using var scheduler = new VaultSaveScheduler(
+            ui: null,
+            captureOnUi: () => new VaultSnapshot
+            {
+                Header = VaultKdfPolicy.NewVaultHeader(),
+                Data = VaultDefaults.NewData(),
+            },
+            persist: async (_, _) =>
+            {
+                if (Interlocked.Increment(ref saves) == 1)
+                {
+                    await gate.WaitAsync();
+                }
+            });
+
+        scheduler.Request();
+        var flush1 = scheduler.FlushAsync();
+        scheduler.Request();
+        var flush2 = scheduler.FlushAsync();
+        gate.Release();
+
+        Assert.True(await flush1);
+        Assert.True(await flush2);
+        Assert.True(saves >= 1);
+        Assert.Equal(VaultSaveState.Saved, scheduler.State);
+    }
 }

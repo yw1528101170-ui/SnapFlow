@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/yw1528101170-ui/SnapFlow/actions/workflows/ci.yml"><img src="https://github.com/yw1528101170-ui/SnapFlow/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-  <a href="https://github.com/yw1528101170-ui/SnapFlow/releases/latest"><img src="https://img.shields.io/badge/release-v1.2.2-blue" alt="release"/></a>
+  <a href="https://github.com/yw1528101170-ui/SnapFlow/releases/latest"><img src="https://img.shields.io/badge/release-v1.2.3-blue" alt="release"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="license"/></a>
 </p>
 
@@ -103,10 +103,10 @@
 # 编译主程序（Release x64）
 dotnet build src/Jietu/Jietu.csproj -c Release --nologo
 
-# 运行单元测试（299 项）
+# 运行单元测试（304 项）
 dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release --nologo
 
-# 运行 Markdown 宿主页无头冒烟检查（14 项）
+# 运行 Markdown 宿主页无头冒烟检查（15 项）
 node scripts/markdown-page-smoke.js
 
 # 运行程序内置自检

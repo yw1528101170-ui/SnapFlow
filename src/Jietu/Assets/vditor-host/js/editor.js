@@ -3,7 +3,9 @@ import { CDN, post } from "./bridge.js";
 let editor = null;
 let mountPromise = null;
 let scriptPromise = null;
+let suppressToken = 0;
 let suppressInput = false;
+let pendingMountValue = null;
 let changeTimer = null;
 let changePending = false;
 let cachedInputValue = null;
@@ -92,7 +94,7 @@ export function getEditorScroller() {
   return document.querySelector("#sfEditorHost .vditor-ir") || document.querySelector("#sfEditorHost .vditor-content");
 }
 
-export async function ensureEditorMounted({ theme = "light", initialValue = "", onInput } = {}) {
+export async function ensureEditorMounted({ theme = "light", initialValue = "", onInput, onModeSwitch } = {}) {
   currentTheme = theme;
   if (onInput) {
     onInputCallback = onInput;
@@ -101,14 +103,27 @@ export async function ensureEditorMounted({ theme = "light", initialValue = "", 
     return editor;
   }
   if (mountPromise) {
+    pendingMountValue = initialValue || "";
     return mountPromise;
   }
 
+  pendingMountValue = initialValue || "";
+  const mountedTheme = currentTheme;
   mountPromise = (async () => {
     await loadEditorScript();
     const hostEl = document.getElementById("sfEditorHost");
     if (!hostEl) {
       throw new Error("缺少编辑器容器 #sfEditorHost");
+    }
+    if (typeof onModeSwitch === "function") {
+      hostEl.addEventListener("click", (evt) => {
+        const btn = evt.target && typeof evt.target.closest === "function"
+          ? evt.target.closest("[data-type='ir'], [data-type='wysiwyg'], [data-type='sv']")
+          : null;
+        if (btn) {
+          setTimeout(() => onModeSwitch(), 0);
+        }
+      });
     }
 
     return new Promise((resolve, reject) => {
@@ -166,10 +181,23 @@ export async function ensureEditorMounted({ theme = "light", initialValue = "", 
             }
           },
           after: () => {
+            const tok = ++suppressToken;
             suppressInput = true;
-            instance.setValue(initialValue || "");
+            const valueToSet = pendingMountValue !== null ? pendingMountValue : (initialValue || "");
+            pendingMountValue = null;
+            instance.setValue(valueToSet);
+            if (currentTheme !== mountedTheme) {
+              const nowDark = currentTheme === "dark";
+              try {
+                instance.setTheme(nowDark ? "dark" : "classic", nowDark ? "dark" : "light", nowDark ? "github-dark" : "github");
+              } catch {
+                // 忽略切主题瞬态异常
+              }
+            }
             setTimeout(() => {
-              suppressInput = false;
+              if (tok === suppressToken) {
+                suppressInput = false;
+              }
               editor = instance;
               refreshFocus();
               resolve(instance);
@@ -192,13 +220,19 @@ export async function ensureEditorMounted({ theme = "light", initialValue = "", 
 export function setEditorValue(text) {
   cancelPendingChange();
   if (!editor) {
+    if (mountPromise) {
+      pendingMountValue = text || "";
+    }
     return;
   }
+  const tok = ++suppressToken;
   suppressInput = true;
   cachedInputValue = null;
   editor.setValue(text || "");
   setTimeout(() => {
-    suppressInput = false;
+    if (tok === suppressToken) {
+      suppressInput = false;
+    }
   }, 0);
 }
 

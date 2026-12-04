@@ -464,6 +464,145 @@ internal static class ImageBytes
         return false;
     }
 
+    /// <summary>同步读取常见位图格式的像素尺寸（PNG / JPEG / BMP / GIF / WebP），避免异步解码返回 0×0。</summary>
+    public static bool TryReadImageSize(byte[] data, out int width, out int height)
+    {
+        if (TryReadPngSize(data, out width, out height)
+            || TryReadBmpSize(data, out width, out height)
+            || TryReadGifSize(data, out width, out height)
+            || TryReadJpegSize(data, out width, out height)
+            || TryReadWebpSize(data, out width, out height))
+        {
+            return true;
+        }
+
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    private static bool TryReadBmpSize(byte[] data, out int width, out int height)
+    {
+        if (data.Length >= 26 && data[0] == (byte)'B' && data[1] == (byte)'M')
+        {
+            var headerSize = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(14, 4));
+            if (headerSize >= 12)
+            {
+                if (headerSize == 12 && data.Length >= 22)
+                {
+                    width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(18, 2));
+                    height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(20, 2));
+                    if (width > 0 && height > 0) return true;
+                }
+                else
+                {
+                    width = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(18, 4));
+                    var rawHeight = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(22, 4));
+                    if (width > 0 && rawHeight != 0 && rawHeight != int.MinValue)
+                    {
+                        height = Math.Abs(rawHeight);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    private static bool TryReadGifSize(byte[] data, out int width, out int height)
+    {
+        if (data.Length >= 10
+            && data[0] == (byte)'G' && data[1] == (byte)'I' && data[2] == (byte)'F'
+            && data[3] == (byte)'8' && (data[4] == (byte)'7' || data[4] == (byte)'9') && data[5] == (byte)'a')
+        {
+            width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(6, 2));
+            height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(8, 2));
+            if (width > 0 && height > 0) return true;
+        }
+
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    private static bool TryReadJpegSize(byte[] data, out int width, out int height)
+    {
+        if (data.Length >= 4 && data[0] == 0xFF && data[1] == 0xD8)
+        {
+            var i = 2;
+            while (i + 3 < data.Length)
+            {
+                while (i < data.Length && data[i] == 0xFF) i++;
+                if (i >= data.Length) break;
+                var marker = data[i++];
+                if (marker is 0xD8 or 0xD9 or (>= 0xD0 and <= 0xD7) or 0x01)
+                {
+                    if (marker == 0xD9) break;
+                    continue;
+                }
+
+                if (i + 1 >= data.Length) break;
+                var segLen = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(i, 2));
+                if (segLen < 2 || i + segLen > data.Length) break;
+
+                // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+                var isSof = marker is (>= 0xC0 and <= 0xC3) or (>= 0xC5 and <= 0xC7) or (>= 0xC9 and <= 0xCB) or (>= 0xCD and <= 0xCF);
+                if (isSof && segLen >= 7 && i + 7 <= data.Length)
+                {
+                    height = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(i + 3, 2));
+                    width = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(i + 5, 2));
+                    if (width > 0 && height > 0) return true;
+                    break;
+                }
+
+                i += segLen;
+            }
+        }
+
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    private static bool TryReadWebpSize(byte[] data, out int width, out int height)
+    {
+        if (data.Length >= 30
+            && data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'F'
+            && data[8] == (byte)'W' && data[9] == (byte)'E' && data[10] == (byte)'B' && data[11] == (byte)'P')
+        {
+            // VP8X extended header
+            if (data[12] == (byte)'V' && data[13] == (byte)'P' && data[14] == (byte)'8' && data[15] == (byte)'X')
+            {
+                width = 1 + (data[24] | (data[25] << 8) | (data[26] << 16));
+                height = 1 + (data[27] | (data[28] << 8) | (data[29] << 16));
+                if (width > 0 && height > 0) return true;
+            }
+            // VP8L lossless
+            else if (data[12] == (byte)'V' && data[13] == (byte)'P' && data[14] == (byte)'8' && data[15] == (byte)'L' && data[20] == 0x2F)
+            {
+                var bits = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(21, 4));
+                width = 1 + (int)(bits & 0x3FFF);
+                height = 1 + (int)((bits >> 14) & 0x3FFF);
+                if (width > 0 && height > 0) return true;
+            }
+            // VP8 lossy
+            else if (data[12] == (byte)'V' && data[13] == (byte)'P' && data[14] == (byte)'8' && data[15] == (byte)' '
+                     && data[23] == 0x9D && data[24] == 0x01 && data[25] == 0x2A)
+            {
+                width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(26, 2)) & 0x3FFF;
+                height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(28, 2)) & 0x3FFF;
+                if (width > 0 && height > 0) return true;
+            }
+        }
+
+        width = 0;
+        height = 0;
+        return false;
+    }
+
     public static bool TryReadPngSize(byte[] data, out int width, out int height)
     {
         // PNG header: 8-byte signature + 4-byte IHDR length + "IHDR" (4 bytes) + width (4 BE) + height (4 BE)

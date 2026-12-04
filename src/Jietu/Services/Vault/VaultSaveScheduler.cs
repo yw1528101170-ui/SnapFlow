@@ -209,9 +209,22 @@ public sealed class VaultSaveScheduler : IDisposable
             return;
         }
 
+        CancellationToken token;
         try
         {
-            while (!_disposed && !_cts.IsCancellationRequested)
+            token = _cts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            Interlocked.Exchange(ref _inFlight, 0);
+            CompleteFlushIfSettled();
+            return;
+        }
+
+        var abortLoop = false;
+        try
+        {
+            while (!_disposed && !token.IsCancellationRequested)
             {
                 var version = Interlocked.Read(ref _dirtyVersion);
                 if (version <= Interlocked.Read(ref _savedVersion))
@@ -231,18 +244,21 @@ public sealed class VaultSaveScheduler : IDisposable
                     Log.Error(ex);
                     LastError = VaultMessages.SaveFailed;
                     SetState(VaultSaveState.Failed, LastError);
+                    abortLoop = true;
                     break;
                 }
 
-                // null = 当前不可保存（库已锁定/阻断/未解锁）：不算失败，直接收手。
+                // null = 当前不可保存（库已锁定/阻断/未解锁）：不算失败，恢复空闲态并收手。
                 if (snapshot == null)
                 {
+                    SetState(VaultSaveState.Idle, null);
+                    abortLoop = true;
                     break;
                 }
 
                 try
                 {
-                    await _persist(snapshot, _cts.Token).ConfigureAwait(false);
+                    await _persist(snapshot, token).ConfigureAwait(false);
                     Interlocked.Exchange(ref _savedVersion, version);
                     LastSavedUtc = DateTimeOffset.UtcNow;
                     LastError = null;
@@ -255,6 +271,7 @@ public sealed class VaultSaveScheduler : IDisposable
                     Log.Error(ex);
                     LastError = VaultMessages.SaveFailed;
                     SetState(VaultSaveState.Failed, LastError);
+                    abortLoop = true;
                     break;
                 }
             }
@@ -266,11 +283,24 @@ public sealed class VaultSaveScheduler : IDisposable
             Log.Error(ex);
             LastError = VaultMessages.SaveFailed;
             SetState(VaultSaveState.Failed, LastError);
+            abortLoop = true;
         }
         finally
         {
             Interlocked.Exchange(ref _inFlight, 0);
-            CompleteFlushIfSettled();
+            // 防丢唤醒：若新 Request/FlushAsync 在循环退出检查后、_inFlight 归零前到达并见到了 _inFlight == 1，
+            // 这里在内存屏障之后重读版本号并续跑，避免 FlushAsync 误报 false。
+            if (!abortLoop
+                && !_disposed
+                && !token.IsCancellationRequested
+                && Interlocked.Read(ref _dirtyVersion) > Interlocked.Read(ref _savedVersion))
+            {
+                Pump();
+            }
+            else
+            {
+                CompleteFlushIfSettled();
+            }
         }
     }
 

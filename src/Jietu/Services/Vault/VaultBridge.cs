@@ -650,6 +650,11 @@ internal sealed class VaultBridge : IDisposable
                 return new SaveLoginOutcome(null, null, null, true, false);
             }
 
+            if (v.IsBusyChangingPassword)
+            {
+                return new SaveLoginOutcome(VaultAuditResult.Blocked, "vault-busy", "正在修改主密码，请稍后再保存。", false, false);
+            }
+
             var tokenHash = token is { Length: >= 32 } ? Hashing.OfText(token) : null;
             if (tokenHash == null
                 || v.Data?.TrustedBrowsers.Any(b => b.TokenHash == tokenHash) != true)

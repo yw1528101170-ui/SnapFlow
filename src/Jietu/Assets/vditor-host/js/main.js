@@ -197,6 +197,12 @@ async function enterEdit() {
         scheduleSearchRefresh();
         updateProgress();
       },
+      onModeSwitch: () => {
+        if (!state.readingMode) {
+          hookScroller(getEditorScroller());
+          updateProgress();
+        }
+      },
     });
   } catch (err) {
     if (seq === state.docSeq) {
@@ -277,6 +283,9 @@ async function exitEdit({ rerender = true } = {}) {
         updateProgress();
       },
     });
+    if (seq !== state.docSeq) {
+      return;
+    }
   }
 
   updateEmptyHint(state.markdownText);
@@ -303,9 +312,8 @@ async function loadDocument(text, { readOnly = false, preserveScroll = false, au
     hideBanner();
   }
 
-  if (isEditorMounted()) {
-    setEditorValue(state.markdownText);
-  }
+  // 无论已挂载还是异步挂载中都同步更新编辑器值，防止挂载完成时落回旧文档。
+  setEditorValue(state.markdownText);
 
   if (!readOnly && autoEdit && state.markdownText.trim().length === 0) {
     await enterEdit();
@@ -340,6 +348,9 @@ async function loadDocument(text, { readOnly = false, preserveScroll = false, au
       updateProgress();
     },
   });
+  if (seq !== state.docSeq) {
+    return;
+  }
 
   updateEmptyHint(state.markdownText);
   updateProgress();

@@ -79,6 +79,16 @@ internal sealed class CaptureOrchestrator
         _captureCts?.Cancel();
         _captureCts?.Dispose();
         _captureCts = null;
+        RestoreOsdIfHidden();
+    }
+
+    private void RestoreOsdIfHidden()
+    {
+        if (_osdHiddenByCapture)
+        {
+            _osdHiddenByCapture = false;
+            _osd.OnCaptureEnded();
+        }
     }
 
     public async Task CaptureAsync(PasteTarget pasteBack, int delaySeconds)
@@ -91,6 +101,7 @@ internal sealed class CaptureOrchestrator
             // CTS 留给下一次 CaptureAsync 的开头统一释放。
             _captureCts?.Cancel();
             _counting = false;
+            RestoreOsdIfHidden();
             _toast.Show("已取消截图");
             return;
         }
@@ -258,10 +269,9 @@ internal sealed class CaptureOrchestrator
         finally
         {
             frame?.Bitmap.Dispose();
-            if (generation == _captureGeneration && _osdHiddenByCapture)
+            if (generation == _captureGeneration)
             {
-                _osdHiddenByCapture = false;
-                _osd.OnCaptureEnded();
+                RestoreOsdIfHidden();
             }
         }
     }
