@@ -98,7 +98,7 @@ internal sealed class FrameRateMeter
 
     private const int VRefresh = 116;
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     internal struct Ratio
     {
         public uint Numerator;
@@ -106,55 +106,54 @@ internal sealed class FrameRateMeter
     }
 
     /// <summary>
-    /// DWM_TIMING_INFO（dwmapi.h）逐字段还原，UNSIGNED_RATIO={UINT32 分子,UINT32 分母}（8 字节），
-    /// QPC_TIME/DWM_FRAME_COUNT 均为 ULONGLONG。默认 Pack(8) 下自然对齐即真实布局，共 <b>320 字节</b>，
-    /// cbSize 必须填 320，否则 DwmGetCompositionTimingInfo 返回 E_INVALIDARG。
-    /// （旧定义只有 240 字节且从 rateRefresh 起错位，cbSize 校验恒失败，导致 FPS 永远降级为 HZ。）
+    /// DWM_TIMING_INFO（dwmapi.h 顶部的 pshpack1.h 按 1 字节紧凑对齐），共 <b>292 字节</b>：
+    /// UNSIGNED_RATIO={UINT32 分子, UINT32 分母}（8 字节），QPC_TIME/DWM_FRAME_COUNT 均为 8 字节，
+    /// cbSize 必须填 292 否则 DwmGetCompositionTimingInfo 返回 0x88980090 (MILERR_MISMATCHED_SIZE)。
     /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     internal struct TimingInfo
     {
         public uint CbSize;                  // @0
-        public Ratio RateRefresh;            // @4（UNSIGNED_RATIO 对齐 4，紧随 cbSize；qpcRefreshPeriod 起补齐 8 字节对齐 @16）
-        public ulong QpcRefreshPeriod;       // @16
-        public Ratio RateCompose;            // @24
-        public ulong QpcVBlank;              // @32
-        public ulong CRefresh;               // @40
-        public uint CDxRefresh;              // @48
-        public ulong QpcCompose;             // @56
-        public ulong CFrame;                 // @64
-        public uint CDxPresent;              // @72
-        public ulong CRefreshFrame;          // @80
-        public ulong CFrameSubmitted;        // @88
-        public uint CDxPresentSubmitted;     // @96
-        public ulong CFrameConfirmed;        // @104
-        public uint CDxPresentConfirmed;     // @112
-        public ulong CRefreshConfirmed;      // @120
-        public uint CDxRefreshConfirmed;     // @128
-        public ulong CFramesLate;            // @136
-        public uint CFramesOutstanding;      // @144
-        public ulong CFrameDisplayed;        // @152
-        public ulong QpcFrameDisplayed;      // @160
-        public ulong CRefreshFrameDisplayed; // @168
-        public ulong CFrameComplete;         // @176
-        public ulong QpcFrameComplete;       // @184
-        public ulong CFramePending;          // @192
-        public ulong QpcFramePending;        // @200
-        public ulong CFramesDisplayed;       // @208 ← 已显示的唯一帧数（FPS 差分来源）
-        public ulong CFramesComplete;        // @216
-        public ulong CFramesPending;         // @224
-        public ulong CFramesAvailable;       // @232
-        public ulong CFramesDropped;         // @240
-        public ulong CFramesMissed;          // @248
-        public ulong CRefreshNextDisplayed;  // @256
-        public ulong CRefreshNextPresented;  // @264
-        public ulong CRefreshesDisplayed;    // @272
-        public ulong CRefreshesPresented;    // @280
-        public ulong CRefreshStarted;        // @288
-        public ulong CPixelsReceived;        // @296
-        public ulong CPixelsDrawn;           // @304
-        public ulong CBuffersEmpty;          // @312
-    }                                        // 共 320 字节
+        public Ratio RateRefresh;            // @4
+        public ulong QpcRefreshPeriod;       // @12
+        public Ratio RateCompose;            // @20
+        public ulong QpcVBlank;              // @28
+        public ulong CRefresh;               // @36
+        public uint CDxRefresh;              // @44
+        public ulong QpcCompose;             // @48
+        public ulong CFrame;                 // @56
+        public uint CDxPresent;              // @64
+        public ulong CRefreshFrame;          // @68
+        public ulong CFrameSubmitted;        // @76
+        public uint CDxPresentSubmitted;     // @84
+        public ulong CFrameConfirmed;        // @88
+        public uint CDxPresentConfirmed;     // @96
+        public ulong CRefreshConfirmed;      // @100
+        public uint CDxRefreshConfirmed;     // @108
+        public ulong CFramesLate;            // @112
+        public uint CFramesOutstanding;      // @120
+        public ulong CFrameDisplayed;        // @124
+        public ulong QpcFrameDisplayed;      // @132
+        public ulong CRefreshFrameDisplayed; // @140
+        public ulong CFrameComplete;         // @148
+        public ulong QpcFrameComplete;       // @156
+        public ulong CFramePending;          // @164
+        public ulong QpcFramePending;        // @172
+        public ulong CFramesDisplayed;       // @180 ← 已显示的唯一帧数（FPS 差分来源）
+        public ulong CFramesComplete;        // @188
+        public ulong CFramesPending;         // @196
+        public ulong CFramesAvailable;       // @204
+        public ulong CFramesDropped;         // @212
+        public ulong CFramesMissed;          // @220
+        public ulong CRefreshNextDisplayed;  // @228
+        public ulong CRefreshNextPresented;  // @236
+        public ulong CRefreshesDisplayed;    // @244
+        public ulong CRefreshesPresented;    // @252
+        public ulong CRefreshStarted;        // @260
+        public ulong CPixelsReceived;        // @268
+        public ulong CPixelsDrawn;           // @276
+        public ulong CBuffersEmpty;          // @284
+    }                                        // 共 292 字节
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetCompositionTimingInfo(IntPtr hwnd, ref TimingInfo info);

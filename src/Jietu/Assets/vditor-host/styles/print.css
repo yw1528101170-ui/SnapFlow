@@ -17,6 +17,22 @@
     display: none !important;
   }
 
+  :root,
+  html,
+  html[data-theme="dark"] {
+    --sf-bg: #ffffff;
+    --sf-panel: #f8f9fc;
+    --sf-fg: #1b1f26;
+    --sf-fg-soft: #545c6a;
+    --sf-fg-dim: #868e9c;
+    --sf-line: #e6e9f0;
+    --sf-code-bg: #f6f8fb;
+    --sf-code-inline: #eef1f6;
+    --sf-quote-bg: #f6f8fc;
+    --sf-accent: #2D6EFA;
+    color-scheme: light;
+  }
+
   html,
   body,
   #sfShell,
@@ -26,6 +42,22 @@
     height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
+    color: #1b1f26 !important;
+  }
+
+  .vditor-reset,
+  .vditor-reset p,
+  .vditor-reset li,
+  .vditor-reset td,
+  .vditor-reset th,
+  .vditor-reset h1,
+  .vditor-reset h2,
+  .vditor-reset h3,
+  .vditor-reset h4,
+  .vditor-reset h5,
+  .vditor-reset h6,
+  .vditor-reset code,
+  .vditor-reset pre {
     color: #1b1f26 !important;
   }
 

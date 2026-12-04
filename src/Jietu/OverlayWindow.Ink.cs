@@ -279,13 +279,16 @@ public sealed partial class OverlayWindow
                 });
             }
 
-            RebuildInk();
+            RebuildInk(clearLive: !_dragging);
             SetHint($"智能脱敏：已自动遮蔽 {boxes.Count} 处敏感信息（按 Ctrl+Z 可撤销）");
         }
         catch (Exception ex)
         {
             Log.Error(ex);
-            SetHint("智能脱敏识别异常: " + ex.Message);
+            if (_pick != null && _pickEpoch == sessionEpoch)
+            {
+                SetHint("智能脱敏识别异常: " + ex.Message);
+            }
         }
     }
 
@@ -422,9 +425,12 @@ public sealed partial class OverlayWindow
         return cropped;
     }
 
-    private void RebuildInk()
+    private void RebuildInk(bool clearLive = true)
     {
-        ResetLiveMosaic();
+        if (clearLive)
+        {
+            ResetLiveMosaic();
+        }
         Ink.Children.Clear();
         var spotlights = _strokes.Where(s => s.Kind == AnnotateKind.Spotlight && s.Points.Count >= 2).ToList();
         if (spotlights.Count > 0 && _current is PixelRect currentRect)
@@ -614,12 +620,7 @@ public sealed partial class OverlayWindow
         var brush = new SolidColorBrush(Color.FromArgb(255, stroke.R, stroke.G, stroke.B));
         var start = DipFromPixel(stroke.Points[0].X, stroke.Points[0].Y);
         var end = DipFromPixel(stroke.Points[^1].X, stroke.Points[^1].Y);
-        AddLiveArrow(start, end, brush, DipWidth(stroke));
-        foreach (var child in TempInk.Children.ToList())
-        {
-            TempInk.Children.Remove(child);
-            Ink.Children.Add(child);
-        }
+        AddLiveArrow(Ink, start, end, brush, DipWidth(stroke));
     }
 
     private readonly Dictionary<AnnotateStroke, Image> _mosaicCache = [];
@@ -778,7 +779,7 @@ public sealed partial class OverlayWindow
                 // 已在函数开头单独处理（增量位图）
                 break;
             case AnnotateKind.Arrow:
-                AddLiveArrow(start, end, brush, _strokeDip);
+                AddLiveArrow(TempInk, start, end, brush, _strokeDip);
                 break;
             default:
                 AddLiveBox(new Rectangle(), start, end, brush, fill: false);
@@ -858,14 +859,14 @@ public sealed partial class OverlayWindow
         Canvas.SetTop(shape, Math.Min(start.Y, end.Y));
     }
 
-    private void AddLiveArrow(Point start, Point end, SolidColorBrush brush, double thickness)
+    private static void AddLiveArrow(Canvas target, Point start, Point end, SolidColorBrush brush, double thickness)
     {
         var angle = Math.Atan2(end.Y - start.Y, end.X - start.X);
         var distance = Math.Sqrt(((end.X - start.X) * (end.X - start.X)) + ((end.Y - start.Y) * (end.Y - start.Y)));
         var scale = Math.Max(0.6, thickness / 3);
         var back = Math.Min(12 * scale, distance * 0.4);
         var neck = new Point(end.X - Math.Cos(angle) * back, end.Y - Math.Sin(angle) * back);
-        TempInk.Children.Add(new Line
+        target.Children.Add(new Line
         {
             X1 = start.X,
             Y1 = start.Y,
@@ -878,7 +879,7 @@ public sealed partial class OverlayWindow
         });
         var length = 16 * scale;
         var spread = Math.PI / 6.5;
-        TempInk.Children.Add(new Polygon
+        target.Children.Add(new Polygon
         {
             Fill = brush,
             IsHitTestVisible = false,

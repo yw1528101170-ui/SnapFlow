@@ -105,9 +105,9 @@ internal static class HelloUnlock
     /// </summary>
     public static async Task<HelloResult> UnwrapKeyAsync(byte[] blob)
     {
-        if (blob.Length < BlobHeaderLength + VaultFormat.TagLength)
+        if (blob.Length != BlobHeaderLength + VaultKey.Length + VaultFormat.TagLength)
         {
-            Log.Info("Hello 副本过短，无法解包");
+            Log.Info($"Hello 副本长度无效（{blob.Length} 字节），拒绝解包");
             return HelloResult.Fail(HelloOutcome.Failed, "快速解锁副本已损坏");
         }
 

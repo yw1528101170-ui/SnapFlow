@@ -158,19 +158,23 @@ internal sealed class VaultBridge : IDisposable
         if (accept)
         {
             var data = _vault.Data;
-            if (data != null)
+            if (data == null)
             {
-                data.TrustedBrowsers.RemoveAll(b => b.TokenHash == pending.TokenHash);
-                data.TrustedBrowsers.Add(new VaultTrustedBrowser
-                {
-                    Id = Guid.NewGuid().ToString("N"),
-                    DisplayName = pending.DisplayName,
-                    TokenHash = pending.TokenHash,
-                });
-
-                // 走异步保存管线：配对是低频操作，但没必要为它开一条同步写盘路径。
-                _vault.RequestSave();
+                // 等待用户确认期间库已锁定：绝不能回传 paired=true。
+                _pairing.Complete(pairId, false);
+                return;
             }
+
+            data.TrustedBrowsers.RemoveAll(b => b.TokenHash == pending.TokenHash);
+            data.TrustedBrowsers.Add(new VaultTrustedBrowser
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                DisplayName = pending.DisplayName,
+                TokenHash = pending.TokenHash,
+            });
+
+            // 走异步保存管线：配对是低频操作，但没必要为它开一条同步写盘路径。
+            _vault.RequestSave();
         }
 
         _pairing.Complete(pairId, accept);
@@ -251,7 +255,13 @@ internal sealed class VaultBridge : IDisposable
             var reader = new PipeLineReader(pipe, MaxPipeLineBytes);
             while (!ct.IsCancellationRequested && pipe.IsConnected)
             {
-                var line = await reader.ReadLineAsync(ct);
+                var (line, tooLarge) = await reader.ReadLineAsync(ct);
+                if (tooLarge)
+                {
+                    await writer.WriteLineAsync(Error("message-too-large"));
+                    return;
+                }
+
                 if (line == null)
                 {
                     return;
@@ -259,8 +269,7 @@ internal sealed class VaultBridge : IDisposable
 
                 if (line.Length == 0)
                 {
-                    await writer.WriteLineAsync(Error("message-too-large"));
-                    return;
+                    continue;
                 }
 
                 var response = await HandleMessageAsync(line, ct);
@@ -291,7 +300,7 @@ internal sealed class VaultBridge : IDisposable
         private int _pos;
         private int _len;
 
-        public async Task<string?> ReadLineAsync(CancellationToken ct)
+        public async Task<(string? Line, bool TooLarge)> ReadLineAsync(CancellationToken ct)
         {
             using var ms = new MemoryStream();
             while (true)
@@ -302,7 +311,7 @@ internal sealed class VaultBridge : IDisposable
                     _len = await stream.ReadAsync(_chunk.AsMemory(0, _chunk.Length), ct);
                     if (_len == 0)
                     {
-                        return ms.Length == 0 ? null : Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                        return (ms.Length == 0 ? null : Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length), false);
                     }
                 }
 
@@ -311,7 +320,7 @@ internal sealed class VaultBridge : IDisposable
                     var b = _chunk[_pos++];
                     if (b == '\n')
                     {
-                        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                        return (Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length), false);
                     }
 
                     if (b == '\r')
@@ -321,7 +330,7 @@ internal sealed class VaultBridge : IDisposable
 
                     if (ms.Length >= maxBytes)
                     {
-                        return string.Empty;
+                        return (null, true);
                     }
 
                     ms.WriteByte(b);
@@ -426,9 +435,8 @@ internal sealed class VaultBridge : IDisposable
 
         _queue.TryEnqueue(() => PairRequested?.Invoke(pairId, displayName));
 
-        // 确认超时 60 秒：超时按拒绝处理。客户端断开（ct 触发）同样立即结束等待，
-        // 不让已断开连接的配对确认占住桌面端弹窗整整 60 秒。
-        var timeout = Task.Delay(60_000);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var timeout = Task.Delay(60_000, timeoutCts.Token);
         bool accepted;
         try
         {
@@ -438,6 +446,10 @@ internal sealed class VaultBridge : IDisposable
         catch (OperationCanceledException)
         {
             accepted = false;
+        }
+        finally
+        {
+            timeoutCts.Cancel();
         }
 
         // 只清掉自己那一个槽位：若已超时并被新请求占用，不能把新请求一起清掉。
@@ -613,11 +625,8 @@ internal sealed class VaultBridge : IDisposable
 
         var username = (GetString(root, "username") ?? "").Trim();
         var password = GetString(root, "password") ?? "";
-        var title = (GetString(root, "title") ?? "").Trim();
-        if (title.Length == 0)
-        {
-            title = host;
-        }
+        var rawTitle = (GetString(root, "title") ?? "").Trim();
+        var title = rawTitle.Length > 0 ? rawTitle : host;
 
         if (password.Length == 0
             || password.Length > VaultLimits.MaxFieldChars
@@ -657,15 +666,16 @@ internal sealed class VaultBridge : IDisposable
 
             if (existing != null)
             {
-                if (!string.Equals(existing.Password, password, StringComparison.Ordinal)
-                    || !string.Equals(existing.Title, title, StringComparison.Ordinal))
+                var passwordChanged = !string.Equals(existing.Password, password, StringComparison.Ordinal);
+                var titleChanged = rawTitle.Length > 0 && !string.Equals(existing.Title, rawTitle, StringComparison.Ordinal);
+                if (passwordChanged || titleChanged)
                 {
                     existing.History ??= [];
                     VaultHistoryService.Record(existing, existing.UpdatedUtc);
                     existing.Password = password;
-                    if (!string.IsNullOrWhiteSpace(title))
+                    if (titleChanged)
                     {
-                        existing.Title = title;
+                        existing.Title = rawTitle;
                     }
 
                     existing.UpdatedUtc = now;

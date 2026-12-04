@@ -205,7 +205,8 @@ public sealed class VaultData
             ? VaultLimits.DefaultClipboardClearSeconds
             : ClipboardClearSeconds;
 
-        // ① 活跃条目不得带删除时间；顺手把可空集合补齐（"entries":[{ "tags": null }] 会 NRE）。
+        // ① 活跃条目不得带删除时间；先剔除 JSON 数组里的 null 元素并补齐可空字段。
+        Entries.RemoveAll(entry => entry == null);
         foreach (var entry in Entries)
         {
             entry.DeletedUtc = null;
@@ -234,6 +235,11 @@ public sealed class VaultData
         var keptTrash = new List<VaultEntry>(RecycleBin.Count);
         foreach (var entry in RecycleBin)
         {
+            if (entry == null)
+            {
+                continue;
+            }
+
             if (string.IsNullOrEmpty(entry.Id))
             {
                 entry.Id = NewEntryId();
@@ -300,6 +306,13 @@ public sealed class VaultData
             return;
         }
 
+        entry.Kind ??= "login";
+        entry.Title ??= "";
+        entry.Username ??= "";
+        entry.Password ??= "";
+        entry.Url ??= "";
+        entry.Notes ??= "";
+        entry.TotpSecret ??= "";
         entry.Tags ??= [];
         entry.History ??= [];
 

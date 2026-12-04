@@ -185,6 +185,14 @@ function Save-Pkg([string]$id, [string]$ver) {
                 $key = "$id|$ver"
                 $name = "{0}.{1}.nupkg" -f $id.ToLower(), $ver.ToLower()
                 $file = Join-Path $dest $name
+                if (Test-Path $file) {
+                    try {
+                        $z = [System.IO.Compression.ZipFile]::OpenRead($file); $z.Dispose()
+                        Test-PkgHash $file $key
+                        return $file
+                    }
+                    catch { Remove-Item $file -Force }
+                }
                 $url = "https://api.nuget.org/v3-flatcontainer/$($id.ToLower())/$($ver.ToLower())/$name"
                 for ($t = 0; $t -lt 6 -and $len -lt 0; $t++) {
                     if ($t -gt 0) { Start-Sleep -Milliseconds (500 * $t) }
@@ -221,28 +229,37 @@ function Save-Pkg([string]$id, [string]$ver) {
         Move-Item $part $file -Force
     }
     else {
-        $fs = [System.IO.File]::Open($file, "Create", "Write", "Read")
+        $chunkTmp = "$part.chunk"
         try {
-            $fs.SetLength($len)
-            $chunk = 4MB
-            for ($start = [int64]0; $start -lt $len; $start += $chunk) {
-                $end = [Math]::Min($start + $chunk - 1, $len - 1)
-                $expect = [int]($end - $start + 1)
-                $ok = $false
-                for ($t = 0; $t -lt 8 -and -not $ok; $t++) {
-                    if ($t -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(8000, 300 * [Math]::Pow(2, $t - 1))) }
-                    if (Test-Path $part) { Remove-Item $part -Force }
-                    & curl.exe -4 -s -S --tls-max 1.2 --connect-timeout 20 --max-time 90 -H "Range: bytes=$start-$end" -o $part $url
-                    if ($LASTEXITCODE -eq 0 -and (Test-Path $part) -and (Get-Item $part).Length -eq $expect) { $ok = $true }
+            $fs = [System.IO.File]::Open($part, "Create", "Write", "Read")
+            try {
+                $fs.SetLength($len)
+                $chunk = 4MB
+                for ($start = [int64]0; $start -lt $len; $start += $chunk) {
+                    $end = [Math]::Min($start + $chunk - 1, $len - 1)
+                    $expect = [int]($end - $start + 1)
+                    $ok = $false
+                    for ($t = 0; $t -lt 8 -and -not $ok; $t++) {
+                        if ($t -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(8000, 300 * [Math]::Pow(2, $t - 1))) }
+                        if (Test-Path $chunkTmp) { Remove-Item $chunkTmp -Force }
+                        & curl.exe -4 -s -S --tls-max 1.2 --connect-timeout 20 --max-time 90 -H "Range: bytes=$start-$end" -o $chunkTmp $url
+                        if ($LASTEXITCODE -eq 0 -and (Test-Path $chunkTmp) -and (Get-Item $chunkTmp).Length -eq $expect) { $ok = $true }
+                    }
+                    if (-not $ok) { throw "chunk $name $start" }
+                    $bytes = [System.IO.File]::ReadAllBytes($chunkTmp)
+                    $fs.Position = $start
+                    $fs.Write($bytes, 0, $bytes.Length)
                 }
-                if (-not $ok) { throw "chunk $name $start" }
-                $bytes = [System.IO.File]::ReadAllBytes($part)
-                $fs.Position = $start
-                $fs.Write($bytes, 0, $bytes.Length)
             }
+            finally { $fs.Dispose() }
+            Test-PkgHash $part $key
+            Move-Item $part $file -Force
         }
-        finally { $fs.Dispose() }
-        Remove-Item $part -Force -ErrorAction SilentlyContinue
+        finally {
+            Remove-Item $chunkTmp -Force -ErrorAction SilentlyContinue
+            Remove-Item $part -Force -ErrorAction SilentlyContinue
+        }
+        return $file
     }
     Test-PkgHash $file $key
     return $file

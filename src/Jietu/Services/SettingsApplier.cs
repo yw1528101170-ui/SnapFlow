@@ -205,13 +205,13 @@ internal sealed class SettingsApplier
     {
         var next = _current.Clone();
         next.RunAtStartup = enabled;
-        StartupService.Apply(enabled);
         if (!SettingsService.Save(AppPaths.SettingsFile, next))
         {
             _toast.Show(SettingsService.LastSaveError ?? "设置无法写入磁盘。");
             return;
         }
 
+        StartupService.Apply(enabled);
         _current = next;
         _toast.Show(enabled ? "已开启开机自启动" : "已关闭开机自启动");
         Changed?.Invoke();

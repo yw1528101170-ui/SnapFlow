@@ -295,4 +295,33 @@ public sealed class VaultFormatV2Tests
             Directory.Delete(dir, true);
         }
     }
+
+    [Fact]
+    public void VaultData_Normalize_SurvivesNullEntriesAndNullStrings()
+    {
+        var json = """
+            {
+              "schemaVersion": 2,
+              "entries": [null, { "id": "e1", "title": null, "username": null, "password": null, "url": null, "notes": null, "totpSecret": null, "tags": null }],
+              "recycleBin": [null],
+              "trustedBrowsers": [null],
+              "healthIgnores": [null]
+            }
+            """;
+        var parsed = VaultCrypto.ParsePayload(Encoding.UTF8.GetBytes(json));
+
+        Assert.True(parsed.Ok);
+        var entry = Assert.Single(parsed.Data!.Entries);
+        Assert.Equal("", entry.Title);
+        Assert.Equal("", entry.Password);
+        Assert.Empty(parsed.Data.RecycleBin);
+        Assert.Empty(parsed.Data.TrustedBrowsers);
+    }
+
+    [Fact]
+    public void FrameRateMeter_TimingInfo_LayoutMatchesPackedNative292()
+    {
+        Assert.Equal(292, System.Runtime.InteropServices.Marshal.SizeOf<FrameRateMeter.TimingInfo>());
+        Assert.Equal(180, (int)System.Runtime.InteropServices.Marshal.OffsetOf<FrameRateMeter.TimingInfo>(nameof(FrameRateMeter.TimingInfo.CFramesDisplayed)));
+    }
 }

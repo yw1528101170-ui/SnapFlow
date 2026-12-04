@@ -775,6 +775,11 @@ public sealed partial class OverlayWindow : Window
         ShowSelection(x, y, w, h, pixels.Width, pixels.Height);
         if (_locked)
         {
+            if (_strokes.Any(s => s.Kind == AnnotateKind.Spotlight))
+            {
+                RebuildInk(clearLive: !_dragging);
+            }
+
             PlaceToolbar();
         }
     }

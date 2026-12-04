@@ -121,17 +121,24 @@ internal static class SensitiveForeground
 
     private static bool IsProtectedField(NativeMethods.GuiThreadInfo info)
     {
-        if (info.RcCaret.Width <= 0 || info.RcCaret.Height <= 0)
+        if (info.HwndCaret == IntPtr.Zero || info.RcCaret.Width <= 0 || info.RcCaret.Height <= 0)
         {
             return false;
         }
 
-        var x = info.RcCaret.Left + (info.RcCaret.Width / 2);
-        var y = info.RcCaret.Top + (info.RcCaret.Height / 2);
+        var point = new NativeMethods.Point
+        {
+            X = info.RcCaret.Left + (info.RcCaret.Width / 2),
+            Y = info.RcCaret.Top + (info.RcCaret.Height / 2),
+        };
+        if (!NativeMethods.ClientToScreen(info.HwndCaret, ref point))
+        {
+            return false;
+        }
+
         IAccessible? acc = null;
         try
         {
-            var point = new NativeMethods.Point { X = x, Y = y };
             var hr = AccessibleObjectFromPoint(point, out acc, out var child);
             if (hr != 0 || acc == null)
             {

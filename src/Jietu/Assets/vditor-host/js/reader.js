@@ -149,7 +149,13 @@ export function scrollReaderToAnchor(rawHref) {
   if (!article) {
     return false;
   }
-  const slug = decodeURIComponent(rawHref.slice(1)).trim();
+  const rawSlug = rawHref.slice(1);
+  let slug;
+  try {
+    slug = decodeURIComponent(rawSlug).trim();
+  } catch {
+    slug = rawSlug.trim();
+  }
   if (!slug) {
     const scroller = getReaderScroller();
     if (scroller) {

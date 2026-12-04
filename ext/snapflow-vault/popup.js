@@ -454,7 +454,10 @@ document.getElementById("saveSubmitBtn").addEventListener("click", async (e) => 
         } else if (res.locked) {
             setHint("密码库已锁定，请先在桌面端解锁（Alt+P）再保存。");
         } else {
-            setHint(describeBridgeError(res) || "保存失败。");
+            const msg = describeBridgeError(res);
+            if (msg !== null) {
+                setHint(msg);
+            }
         }
     } catch (err) {
         disconnectedHint(err.message || err);
@@ -477,7 +480,14 @@ document.getElementById("genBtn").addEventListener("click", async (e) => {
             output.value = result.password;
         } else {
             output.value = "";
-            setHint(result.reason === "generate-failed" ? "生成失败，请重试。" : "桌面端返回异常，请重试。");
+            if (result.reason === "generate-failed") {
+                setHint("生成失败，请重试。");
+            } else {
+                const msg = describeBridgeError(result);
+                if (msg !== null) {
+                    setHint(msg);
+                }
+            }
         }
     } catch {
         document.getElementById("genOut").value = "";

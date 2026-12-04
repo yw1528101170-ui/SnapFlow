@@ -20,7 +20,9 @@ public static class NativeMessagingHost
         {
             using var stdin = Console.OpenStandardInput();
             using var stdout = Console.OpenStandardOutput();
-            using var pipe = new NamedPipeClientStream(".", VaultBridge.PipeName, PipeDirection.InOut);
+            using var pipe = new NamedPipeClientStream(".", VaultBridge.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var cts = new CancellationTokenSource();
+            var ct = cts.Token;
             try
             {
                 // 主程序可能还没跑或桥未启动：给 5 秒重试窗口。
@@ -44,71 +46,106 @@ public static class NativeMessagingHost
                     return 1;
                 }
 
-                // 两个方向各一个任务，任一端结束即整体退出（浏览器关闭宿主进程是常态）。
+                // 两个方向各一个任务，任一端结束即取消另一端并退出（浏览器关闭宿主进程是常态）。
                 var stdinToPipe = Task.Run(async () =>
                 {
-                    while (true)
+                    try
                     {
-                        var length = ReadFrameLength(stdin);
-                        if (length < 0)
+                        while (!ct.IsCancellationRequested)
                         {
-                            return;
-                        }
-
-                        var frame = new byte[length];
-                        await ReadExactlyAsync(stdin, frame);
-                        // 管道侧按行分帧：拒绝包含裸换行的载荷，防止单条消息拆分成多行伪造指令。
-                        if (Array.IndexOf(frame, (byte)'\n') >= 0 || Array.IndexOf(frame, (byte)'\r') >= 0)
-                        {
-                            return;
-                        }
-
-                        // 管道侧按行分帧。
-                        frame = [.. frame, (byte)'\n'];
-                        await pipe.WriteAsync(frame);
-                        await pipe.FlushAsync();
-                    }
-                });
-
-                var pipeToStdout = Task.Run(async () =>
-                {
-                    var line = new MemoryStream();
-                    var buffer = new byte[8 * 1024];
-                    while (true)
-                    {
-                        var read = await pipe.ReadAsync(buffer);
-                        if (read <= 0)
-                        {
-                            return;
-                        }
-
-                        for (var i = 0; i < read; i++)
-                        {
-                            if (buffer[i] == '\n')
+                            var length = ReadFrameLength(stdin);
+                            if (length < 0)
                             {
-                                if (line.Length > 0)
-                                {
-                                    WriteFrame(stdout, line.ToArray());
-                                    line.SetLength(0);
-                                }
-
-                                continue;
+                                return;
                             }
 
-                            if (buffer[i] != '\r')
+                            var frame = new byte[length + 1];
+                            try
                             {
-                                if (line.Length >= MaxResponseBytes)
+                                await ReadExactlyAsync(stdin, frame.AsMemory(0, length), ct);
+                                // 管道侧按行分帧：拒绝包含裸换行的载荷，防止单条消息拆分成多行伪造指令。
+                                if (Array.IndexOf(frame, (byte)'\n', 0, length) >= 0 || Array.IndexOf(frame, (byte)'\r', 0, length) >= 0)
                                 {
                                     return;
                                 }
 
-                                line.WriteByte(buffer[i]);
+                                frame[length] = (byte)'\n';
+                                await pipe.WriteAsync(frame, ct);
+                                await pipe.FlushAsync(ct);
+                            }
+                            finally
+                            {
+                                System.Security.Cryptography.CryptographicOperations.ZeroMemory(frame);
                             }
                         }
                     }
-                });
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }, ct);
+
+                var pipeToStdout = Task.Run(async () =>
+                {
+                    using var line = new MemoryStream();
+                    var buffer = new byte[8 * 1024];
+                    try
+                    {
+                        while (!ct.IsCancellationRequested)
+                        {
+                            var read = await pipe.ReadAsync(buffer, ct);
+                            if (read <= 0)
+                            {
+                                return;
+                            }
+
+                            for (var i = 0; i < read; i++)
+                            {
+                                if (buffer[i] == '\n')
+                                {
+                                    if (line.Length > 0)
+                                    {
+                                        var payload = line.ToArray();
+                                        try
+                                        {
+                                            WriteFrame(stdout, payload);
+                                        }
+                                        finally
+                                        {
+                                            System.Security.Cryptography.CryptographicOperations.ZeroMemory(payload);
+                                        }
+                                        line.SetLength(0);
+                                    }
+
+                                    continue;
+                                }
+
+                                if (buffer[i] != '\r')
+                                {
+                                    if (line.Length >= MaxResponseBytes)
+                                    {
+                                        return;
+                                    }
+
+                                    line.WriteByte(buffer[i]);
+                                }
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    finally
+                    {
+                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer);
+                        if (line.TryGetBuffer(out var seg))
+                        {
+                            System.Security.Cryptography.CryptographicOperations.ZeroMemory(seg.AsSpan());
+                        }
+                    }
+                }, ct);
 
                 Task.WaitAny(stdinToPipe, pipeToStdout);
+                cts.Cancel();
                 return 0;
             }
             finally
@@ -144,12 +181,12 @@ public static class NativeMessagingHost
         return length is < 0 or > MaxFrameBytes ? -2 : length;
     }
 
-    private static async Task ReadExactlyAsync(Stream stream, byte[] buffer)
+    private static async Task ReadExactlyAsync(Stream stream, Memory<byte> buffer, CancellationToken ct)
     {
         var read = 0;
         while (read < buffer.Length)
         {
-            var n = await stream.ReadAsync(buffer.AsMemory(read));
+            var n = await stream.ReadAsync(buffer[read..], ct);
             if (n <= 0)
             {
                 throw new EndOfStreamException();

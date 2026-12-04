@@ -76,17 +76,16 @@ internal static class SelfTest
         Expect((int)System.Runtime.InteropServices.Marshal.OffsetOf<HdrDisplay.DisplayConfigMode>(nameof(HdrDisplay.DisplayConfigMode.PositionX)) == 28,
             "DISPLAYCONFIG_MODE_INFO PositionX 偏移 28", failures);
 
-        // DWM_TIMING_INFO：dwmapi.h 全 40 字段共 320 字节，cbSize 必须按 320 填，否则接口拒绝。
-        // rateRefresh 在 cbSize(@0) 之后：UNSIGNED_RATIO 对齐为 4，原生布局即在 offset 4，
-        // 第一个 ULONGLONG（qpcRefreshPeriod）才补齐到 8 字节对齐（@16）。
-        Expect(System.Runtime.InteropServices.Marshal.SizeOf<FrameRateMeter.TimingInfo>() == 320,
-            "DWM_TIMING_INFO 尺寸 320 字节", failures);
+        // DWM_TIMING_INFO：dwmapi.h 头部有 pshpack1.h（1 字节对齐），全 40 字段共 292 字节；
+        // cbSize 必须按 292 填，否则 DwmGetCompositionTimingInfo 返回 0x88980090。
+        Expect(System.Runtime.InteropServices.Marshal.SizeOf<FrameRateMeter.TimingInfo>() == 292,
+            "DWM_TIMING_INFO 尺寸 292 字节", failures);
         Expect((int)System.Runtime.InteropServices.Marshal.OffsetOf<FrameRateMeter.TimingInfo>(nameof(FrameRateMeter.TimingInfo.RateRefresh)) == 4,
             "DWM_TIMING_INFO RateRefresh 偏移 4", failures);
-        Expect((int)System.Runtime.InteropServices.Marshal.OffsetOf<FrameRateMeter.TimingInfo>(nameof(FrameRateMeter.TimingInfo.CFramesDisplayed)) == 208,
-            "DWM_TIMING_INFO CFramesDisplayed 偏移 208", failures);
+        Expect((int)System.Runtime.InteropServices.Marshal.OffsetOf<FrameRateMeter.TimingInfo>(nameof(FrameRateMeter.TimingInfo.CFramesDisplayed)) == 180,
+            "DWM_TIMING_INFO CFramesDisplayed 偏移 180", failures);
         var timing = new FrameRateMeter.TimingInfo { CbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<FrameRateMeter.TimingInfo>() };
-        Expect(timing.CbSize == 320, "DWM_TIMING_INFO cbSize=320", failures);
+        Expect(timing.CbSize == 292, "DWM_TIMING_INFO cbSize=292", failures);
     }
 
     private static void CheckHotkeys(List<string> failures)

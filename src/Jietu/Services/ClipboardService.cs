@@ -138,29 +138,37 @@ internal sealed class ClipboardService : IDisposable
     public void SetTextSecret(string text, int clearSeconds)
     {
         var bytes = Encoding.Unicode.GetBytes(text + "\0");
-        var sequence = Edit(() =>
+        uint sequence;
+        try
         {
-            NativeMethods.EmptyClipboard();
-            var handle = NativeMethods.AllocBytes(bytes);
-            if (NativeMethods.SetClipboardData(NativeMethods.CfUnicodeText, handle) == IntPtr.Zero)
-            {
-                NativeMethods.GlobalFree(handle);
-                throw new InvalidOperationException("写入文字剪贴板失败。");
-            }
-
-            // 三个标记都是「存在即生效」的约定格式；CanIncludeInClipboardHistory
-            // 带值：DWORD 0 = 明确告知 Windows 剪贴板历史不要收录。
-            // 若隐私标记未能挂上，清掉刚写入的明文并抛出失败，绝不让不带标记的密码留在剪贴板。
-            if (!TryPut(ExcludeMonitorFormat.Value, [1])
-                || !TryPut(ViewerIgnoreFormat.Value, [1])
-                || !TryPut(IncludeHistoryFormat.Value, new byte[4]))
+            sequence = Edit(() =>
             {
                 NativeMethods.EmptyClipboard();
-                throw new InvalidOperationException("无法写入剪贴板隐私保护标记。");
-            }
+                var handle = NativeMethods.AllocBytes(bytes);
+                if (NativeMethods.SetClipboardData(NativeMethods.CfUnicodeText, handle) == IntPtr.Zero)
+                {
+                    NativeMethods.GlobalFree(handle);
+                    throw new InvalidOperationException("写入文字剪贴板失败。");
+                }
 
-            return NativeMethods.GetClipboardSequenceNumber();
-        });
+                // 三个标记都是「存在即生效」的约定格式；CanIncludeInClipboardHistory
+                // 带值：DWORD 0 = 明确告知 Windows 剪贴板历史不要收录。
+                // 若隐私标记未能挂上，清掉刚写入的明文并抛出失败，绝不让不带标记的密码留在剪贴板。
+                if (!TryPut(ExcludeMonitorFormat.Value, [1])
+                    || !TryPut(ViewerIgnoreFormat.Value, [1])
+                    || !TryPut(IncludeHistoryFormat.Value, new byte[4]))
+                {
+                    NativeMethods.EmptyClipboard();
+                    throw new InvalidOperationException("无法写入剪贴板隐私保护标记。");
+                }
+
+                return NativeMethods.GetClipboardSequenceNumber();
+            });
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
         FinishOwn(Hashing.OfText(text), sequence);
         ScheduleSecretClear(sequence, clearSeconds);
     }
@@ -919,14 +927,14 @@ internal static class DibImage
         var rawHeight = BitConverter.ToInt32(dib, 8);
         var bitCount = BitConverter.ToUInt16(dib, 14);
         var compression = BitConverter.ToUInt32(dib, 16);
-        if (width <= 0 || width > 16000 || rawHeight == 0 || headerSize < 40 || headerSize > dib.Length)
+        if (width <= 0 || width > 16000 || rawHeight is 0 or < -16000 or > 16000 || headerSize < 40 || headerSize > dib.Length)
         {
             return false;
         }
 
         var bottomUp = rawHeight > 0;
         height = Math.Abs(rawHeight);
-        if (height > 16000 || bitCount is not (24 or 32) || compression is not (0 or 3))
+        if (bitCount is not (24 or 32) || compression is not (0 or 3))
         {
             return false;
         }

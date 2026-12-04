@@ -110,6 +110,18 @@ public sealed class DibImageTests
     {
         Assert.False(DibImage.TryRead(new byte[10], out _, out _, out _));
     }
+
+    [Fact]
+    public void TryRead_RejectsIntMinValueHeightWithoutThrowing()
+    {
+        var dib = new byte[40];
+        BitConverter.GetBytes(40).CopyTo(dib, 0);
+        BitConverter.GetBytes(4).CopyTo(dib, 4);
+        BitConverter.GetBytes(int.MinValue).CopyTo(dib, 8);
+        BitConverter.GetBytes((ushort)32).CopyTo(dib, 14);
+
+        Assert.False(DibImage.TryRead(dib, out _, out _, out _));
+    }
 }
 
 public sealed class FileDropTests
