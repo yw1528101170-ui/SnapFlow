@@ -32,6 +32,8 @@ public sealed class ToastWindow : IDisposable, IToastSink
     private readonly LayeredCanvas _probe = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly object _lock = new();
+    private readonly object _renderLock = new();
+    private bool _disposed;
 
     private string _message = string.Empty;
     private ToastKind _kind = ToastKind.Success;
@@ -358,8 +360,22 @@ public sealed class ToastWindow : IDisposable, IToastSink
         _frameTimer?.Stop();
     }
 
+    private readonly record struct RenderSnapshot(
+        string Message,
+        ToastKind Kind,
+        bool Busy,
+        float Width,
+        float WidthTarget,
+        float Presence,
+        float Spin,
+        float Scale,
+        int AnchorRight,
+        int AnchorBottom);
+
     private void OnFrame()
     {
+        bool render;
+        RenderSnapshot snapshot = default;
         lock (_lock)
         {
             double now = _clock.Elapsed.TotalMilliseconds;
@@ -395,7 +411,8 @@ public sealed class ToastWindow : IDisposable, IToastSink
                 return;
             }
 
-            Render();
+            snapshot = new RenderSnapshot(_message, _kind, _busy, _width, _widthTarget, _presence, _spin, _scale, _anchorRight, _anchorBottom);
+            render = true;
 
             if (settled && !_busy)
             {
@@ -405,6 +422,11 @@ public sealed class ToastWindow : IDisposable, IToastSink
                     ArmDwell();
                 }
             }
+        }
+
+        if (render)
+        {
+            Render(in snapshot);
         }
     }
 
@@ -428,35 +450,49 @@ public sealed class ToastWindow : IDisposable, IToastSink
 
     private void Render()
     {
-        float bufferWidth = MathF.Max(_width, _widthTarget) * 1.06f;
-        var (w, h) = ToastRenderer.BufferSize(_scale, bufferWidth);
-        if (!_canvas.Ensure(w, h))
+        var snapshot = new RenderSnapshot(_message, _kind, _busy, _width, _widthTarget, _presence, _spin, _scale, _anchorRight, _anchorBottom);
+        Render(in snapshot);
+    }
+
+    private void Render(in RenderSnapshot snap)
+    {
+        lock (_renderLock)
         {
-            return;
-        }
+            if (_disposed || _hwnd == IntPtr.Zero)
+            {
+                return;
+            }
 
-        var state = new ToastRenderer.State(_message, _kind, _busy, _width, _presence, _spin);
+            float bufferWidth = MathF.Max(snap.Width, snap.WidthTarget) * 1.06f;
+            var (w, h) = ToastRenderer.BufferSize(snap.Scale, bufferWidth);
+            if (!_canvas.Ensure(w, h))
+            {
+                return;
+            }
 
-        // 液态玻璃：合成胶囊正下方那块屏幕（全圆角 + 重磨砂 + 镜面亮边烘焙进图）。
-        // 失败（锁屏 / UAC / 全黑壁纸）时退回不透明深色胶囊，视觉不破。
-        IntPtr glass = UpdateGlass(state, w, h);
-        ToastRenderer.Draw(_canvas.Graphics, _scale, state, w, h, glass);
+            var state = new ToastRenderer.State(snap.Message, snap.Kind, snap.Busy, snap.Width, snap.Presence, snap.Spin);
 
-        float pad = ToastRenderer.ShadowPadDip * _scale;
-        float rise = ToastRenderer.RiseDip * _scale;
-        int x = _anchorRight - w + (int)MathF.Round(pad);
-        int y = _anchorBottom - h + (int)MathF.Round(pad + rise);
+            // 液态玻璃：合成胶囊正下方那块屏幕（全圆角 + 重磨砂 + 镜面亮边烘焙进图）。
+            // 失败（锁屏 / UAC / 全黑壁纸）时退回不透明深色胶囊，视觉不破。
+            IntPtr glass = UpdateGlass(snap, state, w, h);
+            ToastRenderer.Draw(_canvas.Graphics, snap.Scale, state, w, h, glass);
 
-        if (!_canvas.Present(_hwnd, x, y))
-        {
-            return;
-        }
+            float pad = ToastRenderer.ShadowPadDip * snap.Scale;
+            float rise = ToastRenderer.RiseDip * snap.Scale;
+            int x = snap.AnchorRight - w + (int)MathF.Round(pad);
+            int y = snap.AnchorBottom - h + (int)MathF.Round(pad + rise);
 
-        if (!IsVisible)
-        {
-            NativeMethods.SetWindowPos(_hwnd, NativeMethods.HwndTopmost, x, y, w, h,
-                NativeMethods.SwpNoActivate | NativeMethods.SwpShowWindow);
-            IsVisible = true;
+            if (!_canvas.Present(_hwnd, x, y))
+            {
+                return;
+            }
+
+            if (!IsVisible)
+            {
+                NativeMethods.SetWindowPos(_hwnd, NativeMethods.HwndTopmost, x, y, w, h,
+                    NativeMethods.SwpNoActivate | NativeMethods.SwpShowWindow);
+                IsVisible = true;
+            }
         }
     }
 
@@ -464,23 +500,23 @@ public sealed class ToastWindow : IDisposable, IToastSink
     /// 按 140ms 节流合成提示窗背后的液态玻璃（与 OSD 的 UpdateGlass 同一条纪律：
     /// 失败推进时间基点指数退避，成功重置）。返回玻璃图像；IntPtr.Zero 走兜底材质。
     /// </summary>
-    private IntPtr UpdateGlass(in ToastRenderer.State state, float bufferW, float bufferH)
+    private IntPtr UpdateGlass(in RenderSnapshot snap, in ToastRenderer.State state, float bufferW, float bufferH)
     {
         // 入场/出场动画期间透明度还没起来（或已散场），没必要抓屏
-        if (_presence <= 0.05f)
+        if (snap.Presence <= 0.05f)
         {
             return IntPtr.Zero;
         }
 
         _glass ??= new ScreenGlass();
 
-        float pad = ToastRenderer.ShadowPadDip * _scale;
-        float rise = ToastRenderer.RiseDip * _scale;
-        float capH = ToastRenderer.CapsuleHeightDip * _scale;
-        float capW = MathF.Max(state.Width, 40f * _scale);
+        float pad = ToastRenderer.ShadowPadDip * snap.Scale;
+        float rise = ToastRenderer.RiseDip * snap.Scale;
+        float capH = ToastRenderer.CapsuleHeightDip * snap.Scale;
+        float capW = MathF.Max(state.Width, 40f * snap.Scale);
         float offsetY = (1f - state.Presence) * rise;
-        int bufferX = _anchorRight - (int)MathF.Ceiling(bufferW) + (int)MathF.Round(pad);
-        int bufferY = _anchorBottom - (int)MathF.Ceiling(bufferH) + (int)MathF.Round(pad + rise);
+        int bufferX = snap.AnchorRight - (int)MathF.Ceiling(bufferW) + (int)MathF.Round(pad);
+        int bufferY = snap.AnchorBottom - (int)MathF.Ceiling(bufferH) + (int)MathF.Round(pad + rise);
         // ToastRenderer.Draw 里胶囊右对齐于缓冲区、顶部带入场位移
         int capX = bufferX + (int)MathF.Round(bufferW - pad - capW);
         int capY = bufferY + (int)MathF.Round(pad + offsetY);
@@ -490,8 +526,8 @@ public sealed class ToastWindow : IDisposable, IToastSink
         {
             var result = _glass.Compose(
                 capX, capY, (int)MathF.Ceiling(capW), (int)MathF.Ceiling(capH),
-                GlassSurface.LensWidth(_scale), GlassSurface.BlurRadius(_scale, capH), 0.45f,
-                capH * 0.5f, _scale, topRounded: true);
+                GlassSurface.LensWidth(snap.Scale), GlassSurface.BlurRadius(snap.Scale, capH), 0.45f,
+                capH * 0.5f, snap.Scale, topRounded: true);
             if (result != ScreenGlass.Result.Failed)
             {
                 _glassAt = now;
@@ -528,19 +564,23 @@ public sealed class ToastWindow : IDisposable, IToastSink
     {
         lock (_lock)
         {
+            _disposed = true;
             StopTicking();
             _dwellTimer?.Stop();
             HideInternal();
         }
 
-        if (_hwnd != IntPtr.Zero)
+        lock (_renderLock)
         {
-            NativeMethods.DestroyWindow(_hwnd);
-        }
+            if (_hwnd != IntPtr.Zero)
+            {
+                NativeMethods.DestroyWindow(_hwnd);
+            }
 
-        _canvas.Dispose();
-        _probe.Dispose();
-        _glass?.Dispose();
+            _canvas.Dispose();
+            _probe.Dispose();
+            _glass?.Dispose();
+        }
         if (_gdiplusAcquired)
         {
             OverlayGdi.ReleaseGdiplus();

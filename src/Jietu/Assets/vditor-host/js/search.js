@@ -84,7 +84,26 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function computeMatches(query) {
+function blockContainerFor(textNode, root) {
+  const el = textNode.parentElement;
+  if (!el || typeof el.closest !== "function") {
+    return root;
+  }
+  return el.closest("p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, pre, div") || root;
+}
+
+function locateNodeOffset(segments, globalOffset) {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (globalOffset <= seg.end) {
+      return { node: seg.node, offset: Math.max(0, globalOffset - seg.start) };
+    }
+  }
+  const last = segments[segments.length - 1];
+  return { node: last.node, offset: last.end - last.start };
+}
+
+function computeMatches(query, shouldPaint = true) {
   searchState.matches = [];
   searchState.activeIndex = -1;
   searchState.truncated = false;
@@ -111,27 +130,65 @@ function computeMatches(query) {
   const MAX_MATCHES = 1000;
 
   if (nodes.length > 0 && typeof document.createRange === "function") {
-    for (const textNode of nodes) {
-      const text = textNode.textContent || "";
-      built.regex.lastIndex = 0;
-      let m;
-      while ((m = built.regex.exec(text)) !== null) {
-        if (m[0].length === 0) {
-          built.regex.lastIndex++;
-          continue;
-        }
-        if (ranges.length >= MAX_MATCHES) {
-          searchState.truncated = true;
-          break;
-        }
-        const range = document.createRange();
-        range.setStart(textNode, m.index);
-        range.setEnd(textNode, m.index + m[0].length);
-        ranges.push(range);
+    // 按块级容器分组：单节点块直接匹配，跨行内标签（如 <b>a</b>b）的同块文本拼接后再映射 Range
+    let groupStart = 0;
+    while (groupStart < nodes.length && !searchState.truncated) {
+      const container = blockContainerFor(nodes[groupStart], root);
+      let groupEnd = groupStart + 1;
+      while (groupEnd < nodes.length && blockContainerFor(nodes[groupEnd], root) === container) {
+        groupEnd++;
       }
-      if (searchState.truncated) {
-        break;
+
+      if (groupEnd - groupStart === 1) {
+        const textNode = nodes[groupStart];
+        const text = textNode.textContent || "";
+        built.regex.lastIndex = 0;
+        let m;
+        while ((m = built.regex.exec(text)) !== null) {
+          if (m[0].length === 0) {
+            built.regex.lastIndex++;
+            continue;
+          }
+          if (ranges.length >= MAX_MATCHES) {
+            searchState.truncated = true;
+            break;
+          }
+          const range = document.createRange();
+          range.setStart(textNode, m.index);
+          range.setEnd(textNode, m.index + m[0].length);
+          ranges.push(range);
+        }
+      } else {
+        const segments = [];
+        let combined = "";
+        for (let i = groupStart; i < groupEnd; i++) {
+          const textNode = nodes[i];
+          const text = textNode.textContent || "";
+          const start = combined.length;
+          combined += text;
+          segments.push({ node: textNode, start, end: combined.length });
+        }
+        built.regex.lastIndex = 0;
+        let m;
+        while ((m = built.regex.exec(combined)) !== null) {
+          if (m[0].length === 0) {
+            built.regex.lastIndex++;
+            continue;
+          }
+          if (ranges.length >= MAX_MATCHES) {
+            searchState.truncated = true;
+            break;
+          }
+          const startPos = locateNodeOffset(segments, m.index);
+          const endPos = locateNodeOffset(segments, m.index + m[0].length);
+          const range = document.createRange();
+          range.setStart(startPos.node, startPos.offset);
+          range.setEnd(endPos.node, endPos.offset);
+          ranges.push(range);
+        }
       }
+
+      groupStart = groupEnd;
     }
   } else {
     // 无头 DOM 桩兜底：按可见文本统计命中数
@@ -155,7 +212,9 @@ function computeMatches(query) {
   if (ranges.length > 0) {
     searchState.activeIndex = 0;
   }
-  paintHighlights();
+  if (shouldPaint) {
+    paintHighlights();
+  }
   return { ok: true, count: ranges.length, truncated: searchState.truncated };
 }
 
@@ -357,14 +416,20 @@ async function ensureEditableForReplace() {
   return true;
 }
 
-function replaceRangeWithText(range, replacement) {
+function focusSearchHost() {
   const host = searchRoot();
-  if (host) {
+  if (host && typeof host.focus === "function") {
     try {
       host.focus({ preventScroll: true });
     } catch {
       // 忽略
     }
+  }
+}
+
+function replaceRangeWithText(range, replacement, skipFocus = false) {
+  if (!skipFocus) {
+    focusSearchHost();
   }
   try {
     if (range && typeof range.startContainer === "object" && window.getSelection) {
@@ -379,9 +444,9 @@ function replaceRangeWithText(range, replacement) {
   }
 }
 
-function formatReplacement(query, template, range) {
-  if (!searchState.regex || !range || typeof range.toString !== "function") {
-    return template;
+function buildReplacementFormatter(query, template) {
+  if (!searchState.regex) {
+    return () => template;
   }
   try {
     const flags = searchState.caseSensitive ? "" : "i";
@@ -390,10 +455,23 @@ function formatReplacement(query, template, range) {
       pattern = `\\b(?:${pattern})\\b`;
     }
     const re = new RegExp(pattern, flags);
-    return range.toString().replace(re, template);
+    return (range) => {
+      if (!range || typeof range.toString !== "function") {
+        return template;
+      }
+      try {
+        return range.toString().replace(re, template);
+      } catch {
+        return template;
+      }
+    };
   } catch {
-    return template;
+    return () => template;
   }
+}
+
+function formatReplacement(query, template, range) {
+  return buildReplacementFormatter(query, template)(range);
 }
 
 export async function replaceOne() {
@@ -443,26 +521,28 @@ export async function replaceAll() {
   }
 
   const query = fi.value.trim();
-  const status = computeMatches(query);
+  const status = computeMatches(query, false);
   if (!status.ok || !searchState.matches.length) {
     updateCounterLabel(status);
     return;
   }
 
   const total = searchState.matches.length;
+  const formatMatch = buildReplacementFormatter(query, ri.value);
+  focusSearchHost();
   // 从后往前替换，避免前面的 Range 偏移失效
   if (typeof searchState.matches[0].startContainer === "object") {
     for (let i = total - 1; i >= 0; i--) {
       const target = searchState.matches[i];
-      const nextText = formatReplacement(query, ri.value, target);
-      replaceRangeWithText(target, nextText);
+      const nextText = formatMatch(target);
+      replaceRangeWithText(target, nextText, true);
     }
   } else if (typeof window.find === "function") {
     for (let i = 0; i < total; i++) {
       if (!window.find(query, searchState.caseSensitive, false, true, false, false, false)) {
         break;
       }
-      if (!replaceRangeWithText(null, ri.value)) {
+      if (!replaceRangeWithText(null, ri.value, true)) {
         break;
       }
     }

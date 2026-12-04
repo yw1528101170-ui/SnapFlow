@@ -15,13 +15,15 @@ namespace Jietu;
 /// <summary>列表行视图模型：只暴露展示字段，不携带密码明文。</summary>
 public sealed class VaultRow
 {
+    private static readonly Brush TransparentBrush = new SolidColorBrush(Colors.Transparent);
+
     public string Id { get; init; } = "";
     public string Title { get; init; } = "";
     public string Subtitle { get; init; } = "";
     // 列表彩色头像：按标题哈希取色的首字母。
     public string Initial { get; init; } = "";
-    public Brush AvatarBrush { get; init; } = new SolidColorBrush(Colors.Transparent);
-    public Brush AvatarFgBrush { get; init; } = new SolidColorBrush(Colors.Transparent);
+    public Brush AvatarBrush { get; init; } = TransparentBrush;
+    public Brush AvatarFgBrush { get; init; } = TransparentBrush;
 }
 
 /// <summary>

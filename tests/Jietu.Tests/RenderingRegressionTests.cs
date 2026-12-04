@@ -102,4 +102,38 @@ public sealed class RenderingRegressionTests
         Assert.Equal(full.Count, inc.Count);
         Assert.Equal(full.ToHashSet(), inc.ToHashSet());
     }
+
+    [Fact]
+    public void BarcodeService_Scan_BlankOrInvalid_ReturnsNull()
+    {
+        Assert.Null(BarcodeService.Scan([], 0, 0));
+        Assert.Null(BarcodeService.Scan(new byte[64 * 64 * 4], 64, 64));
+    }
+
+    [Fact]
+    public void BarcodeService_Scan_OversizedQr_DecodesAndScalesCoordinatesBack()
+    {
+        var writer = new ZXing.BarcodeWriterPixelData
+        {
+            Format = ZXing.BarcodeFormat.QR_CODE,
+            Options = new ZXing.Common.EncodingOptions
+            {
+                Width = 2000,
+                Height = 2000,
+                Margin = 4,
+            },
+        };
+        var pixelData = writer.Write("https://example.com/snapflow");
+
+        var result = BarcodeService.Scan(pixelData.Pixels, pixelData.Width, pixelData.Height);
+
+        Assert.NotNull(result);
+        Assert.Equal("https://example.com/snapflow", result!.Text);
+        Assert.True(result.IsUrl);
+        Assert.InRange(result.Left, 0, pixelData.Width - 1);
+        Assert.InRange(result.Top, 0, pixelData.Height - 1);
+        Assert.True(result.Width > 200);
+        Assert.True(result.Left + result.Width <= pixelData.Width);
+        Assert.True(result.Top + result.Height <= pixelData.Height);
+    }
 }

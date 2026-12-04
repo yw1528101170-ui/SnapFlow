@@ -136,29 +136,29 @@ internal static class TrayMenuRenderer
         }
 
         var scale = layout.Scale;
-        var cardPath = OverlayGdi.BuildRoundRect(0f, 0f, layout.Width, layout.Height, CardRadius * scale);
-        try
+        if (glassImage != IntPtr.Zero)
         {
-            if (glassImage != IntPtr.Zero)
-            {
-                OverlayGdi.GdipDrawImage(g, glassImage, 0f, 0f);
-            }
-            else
+            OverlayGdi.GdipDrawImage(g, glassImage, 0f, 0f);
+        }
+        else
+        {
+            var cardPath = OverlayGdi.BuildRoundRect(0f, 0f, layout.Width, layout.Height, CardRadius * scale);
+            try
             {
                 OverlayGdi.FillPath(g, cardPath, PlateFill);
             }
-
-            // 不再额外描边：玻璃引擎自己会在轮廓上画一圈亮边，外面再补一道深墨内衬
-            // 只会把那条亮边压暗——浅色桌面上的顶边尤其明显，看起来就像「顶部被压掉了」。
-
-            for (var i = 0; i < layout.Rows.Count; i++)
+            finally
             {
-                DrawRow(g, layout, i, hoverRow, hoverChip, selectRow);
+                OverlayGdi.GdipDeletePath(cardPath);
             }
         }
-        finally
+
+        // 不再额外描边：玻璃引擎自己会在轮廓上画一圈亮边，外面再补一道深墨内衬
+        // 只会把那条亮边压暗——浅色桌面上的顶边尤其明显，看起来就像「顶部被压掉了」。
+
+        for (var i = 0; i < layout.Rows.Count; i++)
         {
-            OverlayGdi.GdipDeletePath(cardPath);
+            DrawRow(g, layout, i, hoverRow, hoverChip, selectRow);
         }
     }
 
@@ -221,13 +221,16 @@ internal static class TrayMenuRenderer
         }
         else if (row.Kind == TrayRowKind.Chips)
         {
+            var chipsWidth = 0f;
+            var chipGap = ChipGap * scale;
             foreach (var (x, w, chipIndex, _) in layout.Chips[index])
             {
                 var chipHovered = hoverRow == index && hoverChip == chipIndex;
                 DrawChip(g, layout, x, top + (h - ChipHeight * scale) * 0.5f, w, row, chipIndex, chipHovered);
+                chipsWidth += w + chipGap;
             }
 
-            rightReserve += layout.Chips[index].Sum(b => b.W + ChipGap * scale);
+            rightReserve += chipsWidth;
         }
         else if (row.Hint.Length > 0)
         {

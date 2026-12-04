@@ -36,7 +36,7 @@ public sealed partial class MarkdownWindow
 
             if (!result.TooLarge)
             {
-                var draft = MarkdownFileStore.TryRecoverDraft(path);
+                var draft = await Task.Run(() => MarkdownFileStore.TryRecoverDraft(path));
                 if (draft is not null && !string.Equals(draft.Text, result.Text, StringComparison.Ordinal))
                 {
                     if (await AskRestoreDraftAsync(draft))
@@ -47,7 +47,7 @@ public sealed partial class MarkdownWindow
                     }
                     else
                     {
-                        MarkdownFileStore.ClearDraft(path);
+                        await Task.Run(() => MarkdownFileStore.ClearDraft(path));
                     }
                 }
             }
@@ -57,7 +57,8 @@ public sealed partial class MarkdownWindow
             }
 
             _isReadOnlyDocument = result.TooLarge;
-            _session.Open(path, result.Text, result.Encoding, MarkdownFileStore.TryStamp(path));
+            var stamp = await Task.Run(() => MarkdownFileStore.TryStamp(path));
+            _session.Open(path, result.Text, result.Encoding, stamp);
             if (restoredDraft)
             {
                 _session.MarkEdited(text);
@@ -567,20 +568,33 @@ public sealed partial class MarkdownWindow
 
     // ── 最近打开与拖放打开 ────────────────────────────────────────────────
 
-    private void PopulateRecentSubMenu()
+    private int _recentMenuGen;
+
+    private async void PopulateRecentSubMenu()
     {
-        RecentSubMenu.Items.Clear();
-        var recent = _host.Settings.RecentMarkdown;
-        var added = 0;
-
-        foreach (var path in recent)
+        var gen = ++_recentMenuGen;
+        var recent = _host.Settings.RecentMarkdown.ToArray();
+        var existingPaths = await Task.Run(() =>
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            var found = new List<string>(recent.Length);
+            foreach (var p in recent)
             {
-                continue;
+                if (!string.IsNullOrWhiteSpace(p) && File.Exists(p))
+                {
+                    found.Add(p);
+                }
             }
+            return found;
+        });
 
-            var targetPath = path;
+        if (gen != _recentMenuGen)
+        {
+            return;
+        }
+
+        RecentSubMenu.Items.Clear();
+        foreach (var targetPath in existingPaths)
+        {
             var item = new MenuFlyoutItem
             {
                 Text = Path.GetFileName(targetPath),
@@ -588,10 +602,9 @@ public sealed partial class MarkdownWindow
             ToolTipService.SetToolTip(item, targetPath);
             item.Click += (_, _) => _ = OpenWithProtectionAsync(targetPath);
             RecentSubMenu.Items.Add(item);
-            added++;
         }
 
-        if (added == 0)
+        if (existingPaths.Count == 0)
         {
             RecentSubMenu.Items.Add(new MenuFlyoutItem
             {
@@ -675,7 +688,7 @@ public sealed partial class MarkdownWindow
         var ready = _bridge?.IsReady == true;
         ExportPdfItem.IsEnabled = ready;
         ExportHtmlItem.IsEnabled = ready;
-        OpenFolderItem.IsEnabled = !string.IsNullOrWhiteSpace(_session.Path) && File.Exists(_session.Path);
+        OpenFolderItem.IsEnabled = !string.IsNullOrWhiteSpace(_session.Path);
     }
 
     private void OnSaveAsClick(object sender, RoutedEventArgs e) => _ = SaveAsAsync();
@@ -751,7 +764,7 @@ public sealed partial class MarkdownWindow
             var title = _session.Path is null
                 ? (_suggestedFileName ?? Untitled)
                 : Path.GetFileNameWithoutExtension(_session.Path);
-            var html = BuildStandaloneHtml(title, body);
+            var html = await Task.Run(() => BuildStandaloneHtml(title, body));
             await File.WriteAllTextAsync(path, html, new System.Text.UTF8Encoding(false));
             UpdateStatus("已导出 HTML");
             _host.Toast.Show($"已导出 HTML：{Path.GetFileName(path)}");
@@ -779,11 +792,14 @@ public sealed partial class MarkdownWindow
         return file?.Path;
     }
 
+    private static readonly Lazy<string> CachedHljsCss = new(() => TryReadDistStyle("js/highlight.js/styles/github.min.css"));
+    private static readonly Lazy<string> CachedKatexCss = new(() => TryReadDistStyle("js/katex/katex.min.css"));
+
     private static string BuildStandaloneHtml(string title, string bodyHtml)
     {
         var safeTitle = System.Net.WebUtility.HtmlEncode(title);
-        var hljsCss = TryReadDistStyle("js/highlight.js/styles/github.min.css");
-        var katexCss = TryReadDistStyle("js/katex/katex.min.css");
+        var hljsCss = CachedHljsCss.Value;
+        var katexCss = CachedKatexCss.Value;
         return $$"""
             <!DOCTYPE html>
             <html lang="zh-CN">

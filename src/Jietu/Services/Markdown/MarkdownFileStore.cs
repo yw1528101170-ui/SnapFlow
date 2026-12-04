@@ -448,36 +448,46 @@ internal static partial class MarkdownFileStore
             var key = DraftKey(full);
             var body = Path.Combine(root, key + ".md");
             var meta = Path.Combine(root, key + ".json");
-            if (!File.Exists(body) || !File.Exists(meta))
-            {
-                return null;
-            }
-
-            var metaText = File.ReadAllText(meta, LooseUtf8);
-            var parsed = JsonSerializer.Deserialize<DraftMeta>(metaText);
-            if (parsed is null || !string.Equals(parsed.Path, full, StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            var encoding = Enum.TryParse<MarkdownEncoding>(parsed.Encoding, out var value)
-                ? value
-                : MarkdownEncoding.Utf8;
-            var savedUtc = DateTimeOffset.TryParse(parsed.SavedUtc, out var time) ? time : DateTimeOffset.MinValue;
-
-            return new MarkdownDraft
-            {
-                Path = full,
-                Text = File.ReadAllText(body, LooseUtf8),
-                Encoding = encoding,
-                SavedUtc = savedUtc,
-            };
+            return TryReadDraftFromFiles(meta, body, full);
         }
         catch (Exception ex)
         {
             Log.Info("读取 Markdown 草稿失败：" + path + " → " + ex.Message);
             return null;
         }
+    }
+
+    private static MarkdownDraft? TryReadDraftFromFiles(string metaPath, string bodyPath, string? expectedFullPath)
+    {
+        if (!File.Exists(bodyPath) || !File.Exists(metaPath))
+        {
+            return null;
+        }
+
+        var metaText = File.ReadAllText(metaPath, LooseUtf8);
+        var parsed = JsonSerializer.Deserialize<DraftMeta>(metaText);
+        if (parsed is null || string.IsNullOrWhiteSpace(parsed.Path))
+        {
+            return null;
+        }
+
+        if (expectedFullPath is not null && !string.Equals(parsed.Path, expectedFullPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var encoding = Enum.TryParse<MarkdownEncoding>(parsed.Encoding, out var value)
+            ? value
+            : MarkdownEncoding.Utf8;
+        var savedUtc = DateTimeOffset.TryParse(parsed.SavedUtc, out var time) ? time : DateTimeOffset.MinValue;
+
+        return new MarkdownDraft
+        {
+            Path = expectedFullPath ?? parsed.Path,
+            Text = File.ReadAllText(bodyPath, LooseUtf8),
+            Encoding = encoding,
+            SavedUtc = savedUtc,
+        };
     }
 
     public static void ClearDraft(string path, string? draftRoot = null)
@@ -575,13 +585,9 @@ internal static partial class MarkdownFileStore
             {
                 try
                 {
-                    var parsed = JsonSerializer.Deserialize<DraftMeta>(File.ReadAllText(meta, LooseUtf8));
-                    if (parsed is null || string.IsNullOrWhiteSpace(parsed.Path))
-                    {
-                        continue;
-                    }
-
-                    var draft = TryRecoverDraft(parsed.Path, draftRoot);
+                    var key = Path.GetFileNameWithoutExtension(meta);
+                    var body = Path.Combine(root, key + ".md");
+                    var draft = TryReadDraftFromFiles(meta, body, expectedFullPath: null);
                     if (draft is not null)
                     {
                         list.Add(draft);

@@ -43,6 +43,7 @@ public sealed partial class PasswordWindow
         // 锁定/关闭后编辑器里的明文与列表行都不能残留。
         ClearEditor();
         EntryList.ItemsSource = null;
+        _rows.Clear();
 
         var exists = _vault.Exists && _vault.State != VaultState.Missing;
         var hasHello = exists && _vault.HasHelloBlob;
@@ -93,6 +94,11 @@ public sealed partial class PasswordWindow
 
     private void OnConfirmPasswordChanged(object sender, RoutedEventArgs e) => UpdateMatchHint();
 
+    private static readonly SolidColorBrush BrushStrong = new(Colors.MediumSeaGreen);
+    private static readonly SolidColorBrush BrushFair = new(Colors.Goldenrod);
+    private static readonly SolidColorBrush BrushWeak = new(Colors.Crimson);
+    private static readonly SolidColorBrush BrushIdle = new(Colors.Gray);
+
     private void UpdateCreateStrength()
     {
         if (StrengthPanel.Visibility != Visibility.Visible)
@@ -108,17 +114,17 @@ public sealed partial class PasswordWindow
         // 空密码时藏掉进度条：0% 只剩一条轨道线，看着像多余的分割线。
         SetVisibleWithFade(StrengthBar, password.Length != 0);
         StrengthBar.Value = Math.Min(bits, 100);
-        (var label, var color) = (bits, lengthOk && mixedOk) switch
+        (var label, var strengthBrush) = (bits, lengthOk && mixedOk) switch
         {
-            ( >= 90, true) => ("非常强", Colors.MediumSeaGreen),
-            ( >= 60, true) => ("强", Colors.MediumSeaGreen),
-            ( >= 40, _) => ("一般", Colors.Goldenrod),
-            ( >= 1, _) => ("弱", Colors.Crimson),
-            _ => ("", Colors.Gray),
+            ( >= 90, true) => ("非常强", BrushStrong),
+            ( >= 60, true) => ("强", BrushStrong),
+            ( >= 40, _) => ("一般", BrushFair),
+            ( >= 1, _) => ("弱", BrushWeak),
+            _ => ("", BrushIdle),
         };
         StrengthLabel.Text = label;
-        StrengthLabel.Foreground = new SolidColorBrush(color);
-        StrengthBar.Foreground = new SolidColorBrush(color);
+        StrengthLabel.Foreground = strengthBrush;
+        StrengthBar.Foreground = strengthBrush;
         StrengthText.Text = password.Length == 0
             ? "开始输入以评估强度"
             : $"约 {bits:F0} bit 熵 · {password.Length} 个字符";
@@ -127,7 +133,7 @@ public sealed partial class PasswordWindow
         var allOk = lengthOk && mixedOk;
         SetVisibleWithFade(StrengthReqs, !allOk);
 
-        var okBrush = new SolidColorBrush(Colors.MediumSeaGreen);
+        var okBrush = BrushStrong;
         var todoBrush = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"];
         var doneTextBrush = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
         ReqLength.Text = $"至少 {VaultKdfPolicy.MasterPasswordMinLength} 个字符";
@@ -225,7 +231,7 @@ public sealed partial class PasswordWindow
         if (MasterBox.Password == ConfirmBox.Password)
         {
             MatchHint.Text = "✓ 两次输入一致";
-            MatchHint.Foreground = new SolidColorBrush(Colors.MediumSeaGreen);
+            MatchHint.Foreground = BrushStrong;
         }
         else
         {

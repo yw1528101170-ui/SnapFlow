@@ -15,6 +15,22 @@ internal record BarcodeResult(
 
 internal static class BarcodeService
 {
+    private const int MaxScanSide = 1600;
+
+    private static readonly Dictionary<DecodeHintType, object> DefaultHints = new()
+    {
+        [DecodeHintType.TRY_HARDER] = true,
+        [DecodeHintType.POSSIBLE_FORMATS] = new List<BarcodeFormat>
+        {
+            BarcodeFormat.QR_CODE,
+            BarcodeFormat.DATA_MATRIX,
+            BarcodeFormat.CODE_128,
+            BarcodeFormat.EAN_13,
+            BarcodeFormat.CODE_39,
+            BarcodeFormat.UPC_A,
+        },
+    };
+
     public static BarcodeResult? Scan(byte[] bgraPixels, int width, int height)
     {
         if (bgraPixels.Length < width * height * 4 || width <= 0 || height <= 0)
@@ -24,26 +40,27 @@ internal static class BarcodeService
 
         try
         {
-            var luminance = new RGBLuminanceSource(bgraPixels, width, height, RGBLuminanceSource.BitmapFormat.BGRA32);
+            var scanPixels = bgraPixels;
+            var scanW = width;
+            var scanH = height;
+            var scaleBack = 1.0;
+
+            var maxDim = Math.Max(width, height);
+            if (maxDim > MaxScanSide)
+            {
+                var step = (maxDim + MaxScanSide - 1) / MaxScanSide;
+                scanW = Math.Max(1, width / step);
+                scanH = Math.Max(1, height / step);
+                scanPixels = DownsampleNearestBgra(bgraPixels, width, height, scanW, scanH, step);
+                scaleBack = step;
+            }
+
+            var luminance = new RGBLuminanceSource(scanPixels, scanW, scanH, RGBLuminanceSource.BitmapFormat.BGRA32);
             var binarizer = new HybridBinarizer(luminance);
             var binBitmap = new BinaryBitmap(binarizer);
 
             var reader = new MultiFormatReader();
-            var hints = new Dictionary<DecodeHintType, object>
-            {
-                [DecodeHintType.TRY_HARDER] = true,
-                [DecodeHintType.POSSIBLE_FORMATS] = new List<BarcodeFormat>
-                {
-                    BarcodeFormat.QR_CODE,
-                    BarcodeFormat.DATA_MATRIX,
-                    BarcodeFormat.CODE_128,
-                    BarcodeFormat.EAN_13,
-                    BarcodeFormat.CODE_39,
-                    BarcodeFormat.UPC_A
-                }
-            };
-
-            var result = reader.decode(binBitmap, hints);
+            var result = reader.decode(binBitmap, DefaultHints);
             if (result == null || string.IsNullOrWhiteSpace(result.Text))
             {
                 return null;
@@ -58,10 +75,12 @@ internal static class BarcodeService
             {
                 foreach (var p in points)
                 {
-                    minX = Math.Min(minX, (int)p.X);
-                    minY = Math.Min(minY, (int)p.Y);
-                    maxX = Math.Max(maxX, (int)p.X);
-                    maxY = Math.Max(maxY, (int)p.Y);
+                    var px = (int)Math.Round(p.X * scaleBack);
+                    var py = (int)Math.Round(p.Y * scaleBack);
+                    minX = Math.Min(minX, px);
+                    minY = Math.Min(minY, py);
+                    maxX = Math.Max(maxX, px);
+                    maxY = Math.Max(maxY, py);
                 }
             }
             else
@@ -97,5 +116,28 @@ internal static class BarcodeService
             Log.Info("条码识别跳过: " + ex.Message);
             return null;
         }
+    }
+
+    private static byte[] DownsampleNearestBgra(byte[] src, int srcW, int srcH, int dstW, int dstH, int step)
+    {
+        var dst = new byte[dstW * dstH * 4];
+        for (var y = 0; y < dstH; y++)
+        {
+            var sy = Math.Min(y * step, srcH - 1);
+            var srcRow = sy * srcW * 4;
+            var dstRow = y * dstW * 4;
+            for (var x = 0; x < dstW; x++)
+            {
+                var sx = Math.Min(x * step, srcW - 1);
+                var sIdx = srcRow + sx * 4;
+                var dIdx = dstRow + x * 4;
+                dst[dIdx] = src[sIdx];
+                dst[dIdx + 1] = src[sIdx + 1];
+                dst[dIdx + 2] = src[sIdx + 2];
+                dst[dIdx + 3] = src[sIdx + 3];
+            }
+        }
+
+        return dst;
     }
 }

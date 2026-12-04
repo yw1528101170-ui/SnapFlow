@@ -26,7 +26,7 @@
   - 自动识别并保留 UTF-8 / UTF-8 BOM / GB18030 编码；超过 2 MB 或 5 万行自动切换只读预览，32 MB 以上拒绝加载。
   - 采用 `.snapflow.tmp` + `File.Replace` 原子写入（上一版 `.bak` 留存在 `%LOCALAPPDATA%\SnapFlow\markdown-backup`，不污染笔记目录）；支持空闲 2 秒自动保存、每 15 秒更新崩溃草稿、外部改动冲突「覆盖 / 另存为 / 取消」三选与只读文件另存为引导。
 - **发布门禁与测试升级**：
-  - 单元测试共 286 项，新增 `scripts/markdown-page-smoke.js`（14 项宿主页脚本冒烟断言）、`scripts/ui-smoke.ps1`（UIAutomation 窗口冒烟）与打包前编辑器离线资源完整性校验，并在 CI 与 `build.ps1` 中强制执行。
+  - 单元测试共 288 项，新增 `scripts/markdown-page-smoke.js`（14 项宿主页脚本冒烟断言）、`scripts/ui-smoke.ps1`（UIAutomation 窗口冒烟）与打包前编辑器离线资源完整性校验，并在 CI 与 `build.ps1` 中强制执行。
 
 ---
 

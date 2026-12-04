@@ -10,6 +10,8 @@ namespace Jietu;
 /// <summary>PasswordWindow 的「列表 / 搜索 / 筛选 / 排序 / 布局」部分（partial）。</summary>
 public sealed partial class PasswordWindow
 {
+    private readonly System.Collections.ObjectModel.ObservableCollection<VaultRow> _rows = new();
+
     /// <summary>按当前搜索框内容刷新列表（各事件处理器的统一入口，避免查询串到处内联）。</summary>
     private void RefreshList() => RefreshList(string.IsNullOrEmpty(SearchBox.Text) ? null : SearchBox.Text);
 
@@ -38,7 +40,11 @@ public sealed partial class PasswordWindow
         }
 
         var selected = _selectedId;
-        EntryList.ItemsSource = rows;
+        if (!ReferenceEquals(EntryList.ItemsSource, _rows))
+        {
+            EntryList.ItemsSource = _rows;
+        }
+        SyncRows(rows);
         if (selected != null)
         {
             for (var i = 0; i < rows.Count; i++)
@@ -67,6 +73,28 @@ public sealed partial class PasswordWindow
 
         UpdateSearchAffordances();
         SyncLayout();
+    }
+
+    private void SyncRows(List<VaultRow> next)
+    {
+        var common = Math.Min(_rows.Count, next.Count);
+        for (var i = 0; i < common; i++)
+        {
+            var cur = _rows[i];
+            var nxt = next[i];
+            if (cur.Id != nxt.Id || cur.Title != nxt.Title || cur.Subtitle != nxt.Subtitle)
+            {
+                _rows[i] = nxt;
+            }
+        }
+        for (var i = _rows.Count - 1; i >= next.Count; i--)
+        {
+            _rows.RemoveAt(i);
+        }
+        for (var i = common; i < next.Count; i++)
+        {
+            _rows.Add(next[i]);
+        }
     }
 
     private IEnumerable<VaultEntry> FilteredEntries(List<VaultEntry> entries, string? query)

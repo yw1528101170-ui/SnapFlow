@@ -46,7 +46,7 @@ public sealed partial class HistoryWindow
         var tools = new List<MenuFlyoutItem>();
         if (row.IsImage)
         {
-            if (row.HasRecognizedText || !string.IsNullOrWhiteSpace(_host.ReadText(row.Id)))
+            if (row.HasRecognizedText)
             {
                 tools.Add(MenuItem("查看识别文字", MenuGlyph.Text, () => ToggleRowPreview(row), "Space"));
                 tools.Add(MenuItem("复制识别文字", MenuGlyph.Copy, () => _host.CopyRecognizedTextAsync(row)));
@@ -63,7 +63,7 @@ public sealed partial class HistoryWindow
         else
         {
             tools.Add(MenuItem("查看全文", MenuGlyph.Document, () => ToggleRowPreview(row), "Space"));
-            tools.Add(MenuItem("复制为代码块", MenuGlyph.Code, () => CopyTextAsCodeBlockAsync(row)));
+            tools.Add(MenuItem("复制为代码块", MenuGlyph.Code, () => { _ = CopyTextAsCodeBlockAsync(row); }));
         }
 
         if (row.Kind == ClipKind.File)
@@ -79,17 +79,9 @@ public sealed partial class HistoryWindow
         {
             extras.Add(MenuItem("钉在桌面", MenuGlyph.Display, () => _host.PinFile(row.ImagePath)));
         }
-        else
+        else if (!string.IsNullOrEmpty(row.Preview))
         {
-            string? noteText = _host.ReadText(row.Id);
-            if (string.IsNullOrWhiteSpace(noteText))
-            {
-                noteText = row.Preview;
-            }
-            if (!string.IsNullOrEmpty(noteText))
-            {
-                extras.Add(MenuItem("钉在桌面为便签", MenuGlyph.Display, () => _host.PinText(noteText)));
-            }
+            extras.Add(MenuItem("钉在桌面为便签", MenuGlyph.Display, () => { _ = PinTextAsync(row); }));
         }
 
         AppendGroup(flyout, extras);
@@ -194,18 +186,38 @@ public sealed partial class HistoryWindow
         }
     }
 
-    private Task CopyTextAsCodeBlockAsync(ClipRow row)
+    private async Task PinTextAsync(ClipRow row)
     {
         try
         {
-            string? content = _host.ReadText(row.Id);
+            string? noteText = await Task.Run(() => _host.ReadText(row.Id));
+            if (string.IsNullOrWhiteSpace(noteText))
+            {
+                noteText = row.Preview;
+            }
+            if (!string.IsNullOrEmpty(noteText))
+            {
+                _host.PinText(noteText);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex);
+        }
+    }
+
+    private async Task CopyTextAsCodeBlockAsync(ClipRow row)
+    {
+        try
+        {
+            string? content = await Task.Run(() => _host.ReadText(row.Id));
             if (string.IsNullOrWhiteSpace(content))
             {
                 content = row.Preview;
             }
             if (!string.IsNullOrWhiteSpace(content))
             {
-                CodeExtractResult codeExtractResult = CodeExtractService.Process(content);
+                CodeExtractResult codeExtractResult = await Task.Run(() => CodeExtractService.Process(content));
                 _host.CopyCodeMarkdown(codeExtractResult.Markdown, codeExtractResult.Language);
             }
         }
@@ -213,8 +225,6 @@ public sealed partial class HistoryWindow
         {
             Log.Error(ex);
         }
-
-        return Task.CompletedTask;
     }
 
     private async Task TriggerOcrAsync(ClipRow row, bool force = false)

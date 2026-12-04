@@ -46,78 +46,29 @@ internal static class PasteService
 
         NativeMethods.AllowSetForegroundWindow(-1);
 
-        var foreground = NativeMethods.GetForegroundWindow();
-        var foregroundThread = NativeMethods.GetWindowThreadProcessId(foreground, out _);
-        var targetThread = NativeMethods.GetWindowThreadProcessId(window, out _);
-        var thisThread = NativeMethods.GetCurrentThreadId();
-        var attachedForeground = false;
-        var attachedTarget = false;
-        if (foregroundThread != 0 && foregroundThread != thisThread)
+        var restored = false;
+        for (var attempt = 0; attempt < 8; attempt++)
         {
-            attachedForeground = NativeMethods.AttachThreadInput(thisThread, foregroundThread, true);
+            TryActivateTargetSync(window, target.Focus, sendAltHint: attempt == 2);
+            if (IsTargetForeground(window))
+            {
+                restored = true;
+                break;
+            }
+
+            await Task.Delay(30);
         }
 
-        if (targetThread != 0 && targetThread != thisThread && targetThread != foregroundThread)
+        if (!restored)
         {
-            attachedTarget = NativeMethods.AttachThreadInput(thisThread, targetThread, true);
-        }
-
-        try
-        {
-            if (NativeMethods.IsIconic(window))
-            {
-                NativeMethods.ShowWindow(window, NativeMethods.SwRestore);
-            }
-
-            NativeMethods.BringWindowToTop(window);
-            NativeMethods.SetForegroundWindow(window);
-            if (target.Focus != IntPtr.Zero && NativeMethods.IsWindow(target.Focus))
-            {
-                NativeMethods.SetFocus(target.Focus);
-            }
-
-            var restored = false;
-            for (var attempt = 0; attempt < 8; attempt++)
-            {
-                if (IsTargetForeground(window))
-                {
-                    restored = true;
-                    break;
-                }
-
-                NativeMethods.SetForegroundWindow(window);
-                if (attempt == 2)
-                {
-                    NativeMethods.keybd_event(0x12, 0, 0, 0);
-                    NativeMethods.keybd_event(0x12, 0, 2, 0);
-                }
-
-                await Task.Delay(30);
-            }
-
-            if (!restored)
-            {
-                Log.Info("无法回到上一个窗口。");
-                return false;
-            }
-        }
-        finally
-        {
-            if (attachedForeground)
-            {
-                NativeMethods.AttachThreadInput(thisThread, foregroundThread, false);
-            }
-
-            if (attachedTarget)
-            {
-                NativeMethods.AttachThreadInput(thisThread, targetThread, false);
-            }
+            Log.Info("无法回到上一个窗口。");
+            return false;
         }
 
         await Task.Delay(40);
         if (!IsTargetForeground(window))
         {
-            NativeMethods.SetForegroundWindow(window);
+            TryActivateTargetSync(window, target.Focus, sendAltHint: false);
             await Task.Delay(30);
         }
 
@@ -134,6 +85,50 @@ internal static class PasteService
         }
 
         return sent;
+    }
+
+    private static void TryActivateTargetSync(IntPtr window, IntPtr focus, bool sendAltHint)
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        var foregroundThread = NativeMethods.GetWindowThreadProcessId(foreground, out _);
+        var targetThread = NativeMethods.GetWindowThreadProcessId(window, out _);
+        var thisThread = NativeMethods.GetCurrentThreadId();
+        var attachedForeground = foregroundThread != 0 && foregroundThread != thisThread
+            && NativeMethods.AttachThreadInput(thisThread, foregroundThread, true);
+        var attachedTarget = targetThread != 0 && targetThread != thisThread && targetThread != foregroundThread
+            && NativeMethods.AttachThreadInput(thisThread, targetThread, true);
+        try
+        {
+            if (sendAltHint)
+            {
+                var altTap = new[] { Key(0x12, false), Key(0x12, true) };
+                NativeMethods.SendInput((uint)altTap.Length, altTap, System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.Input>());
+            }
+
+            if (NativeMethods.IsIconic(window))
+            {
+                NativeMethods.ShowWindow(window, NativeMethods.SwRestore);
+            }
+
+            NativeMethods.BringWindowToTop(window);
+            NativeMethods.SetForegroundWindow(window);
+            if (focus != IntPtr.Zero && NativeMethods.IsWindow(focus))
+            {
+                NativeMethods.SetFocus(focus);
+            }
+        }
+        finally
+        {
+            if (attachedForeground)
+            {
+                NativeMethods.AttachThreadInput(thisThread, foregroundThread, false);
+            }
+
+            if (attachedTarget)
+            {
+                NativeMethods.AttachThreadInput(thisThread, targetThread, false);
+            }
+        }
     }
 
     private static bool IsTargetForeground(IntPtr window)

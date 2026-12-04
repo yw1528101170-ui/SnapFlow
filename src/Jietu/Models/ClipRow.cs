@@ -207,18 +207,29 @@ public sealed class ClipRow : INotifyPropertyChanged
                 }
             }
 
-            if (!File.Exists(ImagePath))
+            var (imageExists, preview, previewExists) = await Task.Run(() =>
+            {
+                if (!File.Exists(ImagePath))
+                {
+                    return (false, string.Empty, false);
+                }
+
+                var previewPath = PreviewPath(ImagePath);
+                return (true, previewPath, File.Exists(previewPath));
+            });
+
+            if (!imageExists)
             {
                 MarkMissing("这张图片已经找不到了");
                 return;
             }
 
-            var preview = PreviewPath(ImagePath);
-            if (!File.Exists(preview))
+            if (!previewExists)
             {
                 try
                 {
                     await ImageBytes.SavePreviewAsync(ImagePath, preview);
+                    previewExists = await Task.Run(() => File.Exists(preview));
                 }
                 catch (Exception ex)
                 {
@@ -229,7 +240,7 @@ public sealed class ClipRow : INotifyPropertyChanged
             // 先读图像头算比例：DecodePixelWidth/DecodePixelHeight 同时设置会把位图拉变形，
             // 所以只对受限的那一维设置解码上限（长图按高度 720 封顶，避免解码整幅 2 万像素高的原图）。
             var image = new BitmapImage();
-            var loadPath = File.Exists(preview) ? preview : ImagePath;
+            var loadPath = previewExists ? preview : ImagePath;
             await using var file = new FileStream(loadPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var stream = file.AsRandomAccessStream();
             try

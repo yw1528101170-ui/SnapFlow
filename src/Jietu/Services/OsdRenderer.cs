@@ -145,9 +145,9 @@ internal static class OsdRenderer
         float pad = ShadowPadDip * scale;
         float detailH = DetailedHeightDip * scale;
         float cellW = MeasureCellWidth(scale);
-        var cellCount = BuildCells(m, scale).Length;
+        const int cellCount = 4; // GPU / CPU / MEM / NET 固定四格
         float detailW = (PadLeftDip + PadRightDip) * scale + cellW * cellCount
-            + CellGapDip * Math.Max(0, cellCount - 1) * scale;
+            + CellGapDip * (cellCount - 1) * scale;
 
         // 宽度恒定（就是详细版的整排宽度），只有高度在紧凑↔详细之间伸缩：
         // 展开时绝不左右变长，视觉上是从顶部往下「拉下来」一块
@@ -251,8 +251,12 @@ internal static class OsdRenderer
 
         // 静态层（阴影 / 卡片 / 描边）在稳定态按几何缓存，数值滚动时只重绘内容。
         // 液态玻璃的卡面每帧都来自「玻璃背后的画面」，缓存会把它冻住，所以这时一律直画。
-        string key = string.Create(CultureInfo.InvariantCulture,
-            $"{frame.BufferWidth}x{frame.BufferHeight}|{scale:0.###}|{cardW:0.#}|{h:0.#}");
+        var key = new ChromeKey(
+            frame.BufferWidth,
+            frame.BufferHeight,
+            (int)MathF.Round(scale * 1000f),
+            (int)MathF.Round(cardW * 10f),
+            (int)MathF.Round(h * 10f));
         if (stable && cacheChrome && glassImage == IntPtr.Zero && Chrome.Matches(key))
         {
             OverlayGdi.GdipDrawImage(g, Chrome.Image, 0f, 0f);
@@ -691,21 +695,23 @@ internal static class OsdRenderer
 
     #endregion
 
+    private readonly record struct ChromeKey(int BufferWidth, int BufferHeight, int ScaleMilli, int CardWDeci, int CardHDeci);
+
     /// <summary>几何缓存：几何不变时直接把上帧的静态层整块合成回来。</summary>
     private sealed class ChromeLayer
     {
         private readonly LayeredCanvas _canvas = new();
-        private string _key = string.Empty;
+        private ChromeKey _key;
 
         public bool Ready { get; private set; }
 
         public IntPtr Image => _canvas.Image;
 
-        public bool Matches(string key) => Ready && string.Equals(_key, key, StringComparison.Ordinal);
+        public bool Matches(in ChromeKey key) => Ready && _key == key;
 
         public void Invalidate() => Ready = false;
 
-        public void Render(string key, int width, int height, Action<IntPtr> draw)
+        public void Render(in ChromeKey key, int width, int height, Action<IntPtr> draw)
         {
             Ready = false;
             if (!_canvas.Ensure(width, height) || _canvas.Graphics == IntPtr.Zero)

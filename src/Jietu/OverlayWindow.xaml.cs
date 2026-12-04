@@ -78,6 +78,7 @@ public sealed partial class OverlayWindow : Window
     private bool _shareRequested;
     private BarcodeResult? _detectedBarcode;
     private CancellationTokenSource? _barcodeCts;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _barcodeTimer;
     private string _selectedEmoji = "😊";
     private bool _toolSync;
     private int _elementLevel;
@@ -1008,6 +1009,39 @@ public sealed partial class OverlayWindow : Window
     }
 
     private void CheckBarcodeAsync()
+    {
+        if (_current is not PixelRect rect || rect.Width < 20 || rect.Height < 20)
+        {
+            _barcodeTimer?.Stop();
+            var old = _barcodeCts;
+            _barcodeCts = null;
+            if (old != null)
+            {
+                old.Cancel();
+                old.Dispose();
+            }
+
+            BarcodeCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (_barcodeTimer == null)
+        {
+            _barcodeTimer = DispatcherQueue.CreateTimer();
+            _barcodeTimer.Interval = TimeSpan.FromMilliseconds(80);
+            _barcodeTimer.IsRepeating = false;
+            _barcodeTimer.Tick += (_, _) =>
+            {
+                _barcodeTimer?.Stop();
+                RunBarcodeScan();
+            };
+        }
+
+        _barcodeTimer.Stop();
+        _barcodeTimer.Start();
+    }
+
+    private void RunBarcodeScan()
     {
         var prev = _barcodeCts;
         _barcodeCts = new CancellationTokenSource();
@@ -1969,6 +2003,7 @@ public sealed partial class OverlayWindow : Window
         _pick = null;
         _dragging = false;
         _hintTimer?.Stop();
+        _barcodeTimer?.Stop();
         ResetLiveMosaic();
         ClearInkSessionCaches();
         Ink.Children.Clear();

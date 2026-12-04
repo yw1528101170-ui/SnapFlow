@@ -21,6 +21,12 @@ internal static class AppDiagnostics
         Timeout = TimeSpan.FromSeconds(8),
     };
 
+    private static readonly JsonSerializerOptions IndentedCamelJson = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
     static AppDiagnostics()
     {
         SharedHttp.DefaultRequestHeaders.UserAgent.ParseAdd("SnapFlow-UpdateCheck/1.0");
@@ -119,19 +125,16 @@ internal static class AppDiagnostics
 
                     var rawSettings = File.Exists(AppPaths.SettingsFile)
                         ? File.ReadAllText(AppPaths.SettingsFile, Encoding.UTF8)
-                        : JsonSerializer.Serialize(currentSettings, new JsonSerializerOptions
-                        {
-                            WriteIndented = true,
-                            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-                        });
+                        : JsonSerializer.Serialize(currentSettings, IndentedCamelJson);
                     WriteTextEntry(archive, "settings.sanitized.json", SanitizeSettingsJson(rawSettings));
 
                     var logPath = Path.Combine(AppPaths.Root, "log.txt");
                     if (File.Exists(logPath))
                     {
                         using var logStream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                        using var reader = new StreamReader(logStream, Encoding.UTF8);
-                        WriteTextEntry(archive, "log.txt", reader.ReadToEnd());
+                        var entry = archive.CreateEntry("log.txt", CompressionLevel.Optimal);
+                        using var entryStream = entry.Open();
+                        logStream.CopyTo(entryStream);
                     }
                 }
 
