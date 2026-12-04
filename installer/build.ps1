@@ -136,10 +136,26 @@ Get-ChildItem -Path $publish -Filter "*.pdb" -Recurse | Remove-Item -Force
 # 5. 先运行二进制自测试：失败时尽早中止，避免耗时做安装包和压缩。
 Write-Host "[5/7] 运行二进制自测试验证..." -ForegroundColor Green
 $testExe = Join-Path $publish "SnapFlow.exe"
-$testProc = Start-Process -FilePath $testExe -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
-if ($testProc.ExitCode -ne 0) {
-    throw "自测试失败！退出码: $($testProc.ExitCode)"
+$stLast = Join-Path ([System.IO.Path]::GetTempPath()) "snapflow-selftest-last.txt"
+$stOut = Join-Path ([System.IO.Path]::GetTempPath()) "snapflow-selftest-stdout.txt"
+$stErr = Join-Path ([System.IO.Path]::GetTempPath()) "snapflow-selftest-stderr.txt"
+Remove-Item -LiteralPath $stLast, $stOut, $stErr -Force -ErrorAction SilentlyContinue
+$testProc = Start-Process -FilePath $testExe -ArgumentList "--self-test" -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $stOut -RedirectStandardError $stErr
+if (Test-Path -LiteralPath $stOut) {
+    Get-Content -LiteralPath $stOut | Where-Object { $_ } | ForEach-Object { Write-Host $_ }
 }
+if ($testProc.ExitCode -ne 0) {
+    $detail = @()
+    if (Test-Path -LiteralPath $stLast) { $detail += (Get-Content -LiteralPath $stLast -Raw -Encoding UTF8).Trim() }
+    if (Test-Path -LiteralPath $stErr) {
+        $errTxt = (Get-Content -LiteralPath $stErr -Raw -Encoding UTF8).Trim()
+        if ($errTxt) { $detail += "stderr: $errTxt" }
+    }
+    Remove-Item -LiteralPath $stOut, $stErr -Force -ErrorAction SilentlyContinue
+    $summary = ($detail | Where-Object { $_ }) -join " | "
+    throw "自测试失败！退出码: $($testProc.ExitCode)$(if ($summary) { " — $summary" })"
+}
+Remove-Item -LiteralPath $stOut, $stErr -Force -ErrorAction SilentlyContinue
 Write-Host "  -> 二进制自测试全部通过！" -ForegroundColor Green
 
 # 6. 编译 Inno Setup 安装包
