@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Jietu.MarkdownWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Markdown 笔记">
+
+    <!-- 骨架与其它窗口一致：自绘标题栏在最上，内容居中，底部一条状态条。
+         编辑器本体是 WebView2，工具栏（加粗/列表/表格等）由 Vditor 自己画在里面，
+         C# 这边只留"打开/保存"两个真需要宿主做的事。 -->
+    <Grid x:Name="Root" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="46"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="30"/>
+        </Grid.RowDefinitions>
+
+        <!-- 快捷键：页面内按 Ctrl+S / Ctrl+F / Ctrl+H 由网页自己拦（那时焦点在 WebView 里，
+             XAML 收不到键）；焦点落在标题栏/状态条上时走这一组。两套互不重叠，同一次按键只会触发一次。 -->
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="OnNewShortcut"/>
+            <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnOpenShortcut"/>
+            <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSaveShortcut"/>
+            <KeyboardAccelerator Key="S" Modifiers="Control,Shift" Invoked="OnSaveAsShortcut"/>
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFindShortcut"/>
+            <KeyboardAccelerator Key="H" Modifiers="Control" Invoked="OnReplaceShortcut"/>
+        </Grid.KeyboardAccelerators>
+
+        <Grid x:Name="TitleBar" Grid.Row="0" Padding="14,0,150,0" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <FontIcon Grid.Column="0" Glyph="&#xE8A5;" FontSize="15"
+                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                      VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Text="Markdown 笔记" FontSize="13" FontWeight="SemiBold"
+                       VerticalAlignment="Center"/>
+
+            <!-- 文件名 + 未保存圆点。圆点必须紧挨文件名：它回答的是"这个名字对应的内容存了吗"。 -->
+            <Grid Grid.Column="2" ColumnSpacing="7" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Ellipse x:Name="DirtyDot" Grid.Column="0" Width="6" Height="6"
+                         VerticalAlignment="Center" Visibility="Collapsed"
+                         Fill="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                         ToolTipService.ToolTip="有未保存的修改"/>
+                <TextBlock x:Name="FileTitle" Grid.Column="1" Text="未命名"
+                           FontSize="12" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextTrimming="CharacterEllipsis"/>
+            </Grid>
+
+            <!-- 大纲 / 专注：Typora 式的工作模式，放在窗口 chrome 上而不是编辑器工具栏里。
+                 原因：Vditor 的自定义工具栏项会撞上它自己的点击派发（真机报 "click is not a function"）。 -->
+            <ToggleButton x:Name="OutlineToggle" Grid.Column="3" Width="30" Height="30" Padding="0"
+                          CornerRadius="6" BorderThickness="0" Background="Transparent"
+                          Visibility="Collapsed"
+                          Checked="OnOutlineChanged" Unchecked="OnOutlineChanged"
+                          ToolTipService.ToolTip="大纲（F9）">
+                <TextBlock Text="☰" FontSize="13" VerticalAlignment="Center"/>
+            </ToggleButton>
+            <ToggleButton x:Name="FocusToggle" Grid.Column="4" Width="30" Height="30" Padding="0"
+                          CornerRadius="6" BorderThickness="0" Background="Transparent"
+                          Visibility="Collapsed"
+                          Checked="OnFocusChanged" Unchecked="OnFocusChanged"
+                          ToolTipService.ToolTip="专注模式（F8）">
+                <TextBlock Text="◎" FontSize="13" VerticalAlignment="Center"/>
+            </ToggleButton>
+
+            <Button x:Name="NewButton" Grid.Column="5" Height="30" Padding="10,0" FontSize="12"
+                    CornerRadius="6" Click="OnNewClick"
+                    ToolTipService.ToolTip="新建笔记（Ctrl+N）">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE710;" FontSize="12"/>
+                    <TextBlock Text="新建" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="OpenButton" Grid.Column="6" Height="30" Padding="10,0" FontSize="12"
+                    CornerRadius="6" Click="OnOpenClick"
+                    ToolTipService.ToolTip="打开 Markdown 文件（Ctrl+O）">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE8E5;" FontSize="12"/>
+                    <TextBlock Text="打开" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="SaveButton" Grid.Column="7" Height="30" Padding="10,0" FontSize="12"
+                    CornerRadius="6" Click="OnSaveClick"
+                    ToolTipService.ToolTip="保存（Ctrl+S）">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE74E;" FontSize="12"/>
+                    <TextBlock Text="保存" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <WebView2 x:Name="EditorView"/>
+
+            <!-- 编辑器起不来时的降级页：说清原因、给出下载地址，并明确告诉用户其它功能没坏。 -->
+            <Grid x:Name="FallbackPanel" Visibility="Collapsed"
+                  Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                            MaxWidth="560" Spacing="10" Margin="24">
+                    <FontIcon Glyph="&#xE7BA;" FontSize="34"
+                              Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                              HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="FallbackTitle" Text="编辑器无法启动" FontSize="15"
+                               FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="FallbackDetail" FontSize="12" TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" TextAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                        <Button Content="重试" Height="32" Padding="14,0" FontSize="12"
+                                CornerRadius="6" Click="OnRetryClick"/>
+                        <Button Content="复制 WebView2 下载链接" Height="32" Padding="14,0" FontSize="12"
+                                CornerRadius="6" Click="OnCopyRuntimeLinkClick"/>
+                    </StackPanel>
+                    <TextBlock Text="其它功能不受影响：截图、剪贴板历史、密码库照常可用。"
+                               FontSize="10.5" HorizontalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <Grid Grid.Row="2" Padding="14,0" ColumnSpacing="10"
+              Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="PathText" Grid.Column="0" FontSize="10.5" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                       Text="尚未保存到文件"/>
+            <!-- 字数与编码：Markdown 里最常被问的两个事实，编辑时一直摆在右下角。 -->
+            <TextBlock x:Name="MetaText" Grid.Column="1" FontSize="10.5" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                       Text="0 字 · UTF-8"/>
+            <TextBlock x:Name="StatusText" Grid.Column="2" FontSize="10.5" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                       MinWidth="28" TextAlignment="Right"
+                       Text="就绪"/>
+        </Grid>
+    </Grid>
+</Window>

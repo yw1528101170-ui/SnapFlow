@@ -2,7 +2,10 @@
 bin/
 obj/
 artifacts/
-dist/
+# 只忽略仓库根的产物目录。必须带前导斜杠：无锚定的 dist/ 会连
+# src/Jietu/Assets/vditor/dist/（编辑器内核资源）一起忽略掉，
+# 导致新克隆/CI 上编辑器资源缺失、打出的包没有 Markdown 编辑器。
+/dist/
 .dev-run/
 .build-check*.xbf
 .buildcheck/

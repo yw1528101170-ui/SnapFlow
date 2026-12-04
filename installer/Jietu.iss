@@ -84,6 +84,45 @@ var
   // 卸载流程中用户是否选择同时删除用户数据。
   DeleteUserData: Boolean;
 
+const
+  // WebView2 运行时在 EdgeUpdate 里的固定产品 GUID。
+  WebView2RuntimeGuid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function IsWebView2RuntimeInstalled(): Boolean;
+var
+  Version: string;
+begin
+  Result := False;
+  // 安装器是 32 位进程，读 HKLM\SOFTWARE\... 会被系统重定向到 WOW6432Node，
+  // 所以第一个判断通常就够了；后两个是给关掉重定向的环境和按用户安装的情况兜底。
+  if RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\' + WebView2RuntimeGuid, 'pv', Version)
+      and (Version <> '') then
+    Result := True
+  else if RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\'
+      + WebView2RuntimeGuid, 'pv', Version) and (Version <> '') then
+    Result := True
+  else if RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\'
+      + WebView2RuntimeGuid, 'pv', Version) and (Version <> '') then
+    Result := True;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  // 绝不因为缺运行时中断安装：只有 Markdown 笔记依赖 WebView2，
+  // 截图、剪贴板历史、密码库都不受影响。缺了就在应用里走降级页，这里只提前说一声。
+  Result := True;
+  if IsWebView2RuntimeInstalled() then
+    exit;
+  if WizardSilent then
+    exit;
+  MsgBox('这台电脑还没有安装 Microsoft Edge WebView2 运行时，SnapFlow 的「Markdown 笔记」需要它。'
+    + #13#10#13#10
+    + '其它功能（截图、剪贴板历史、密码库）不受影响，安装照常进行。'
+    + #13#10
+    + '装完打开「Markdown 笔记」窗口，点「复制 WebView2 下载链接」即可获取安装程序。',
+    mbInformation, MB_OK);
+end;
+
 procedure InitializeUninstallProgressForm();
 var
   IsCN: Boolean;

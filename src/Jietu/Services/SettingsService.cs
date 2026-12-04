@@ -178,6 +178,11 @@ public static class SettingsService
             settings.VaultHotkey = defaults.VaultHotkey;
         }
 
+        if (string.IsNullOrWhiteSpace(settings.MarkdownHotkey))
+        {
+            settings.MarkdownHotkey = defaults.MarkdownHotkey;
+        }
+
         // 0 = 不按空闲锁定（锁屏/睡眠仍会锁），上限 8 小时。
         settings.VaultLockMinutes = Math.Clamp(settings.VaultLockMinutes, 0, 480);
 

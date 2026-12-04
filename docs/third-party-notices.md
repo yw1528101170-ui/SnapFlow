@@ -12,6 +12,8 @@ SnapFlow 使用的第三方组件与数据来源如下，此处仅做署名与�
 | [SQLitePCLRaw.bundle_e_sqlite3](https://github.com/ericsink/SQLitePCL.raw) | 2.1.14 | Apache-2.0 | SQLite 原生库绑定（内置的 e_sqlite3 为 SQLite 官方公开域代码） |
 | [ZXing.Net](https://github.com/micjahn/ZXing.Net) | 0.16.10 | Apache-2.0 | 二维码/条形码识别 |
 | [Isopoh.Cryptography.Argon2](https://github.com/mheyman/Isopoh.Cryptography.Argon2) | 2.0.0 | MIT | 密码库 KDF（Argon2id，含其内置的 Blake2b 实现） |
+| [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2) | 1.0.3719.77 | Microsoft 专有许可（随 Windows App SDK 分发） | Markdown 笔记的渲染宿主（WebView2 控件） |
+| [Vditor](https://github.com/Vanessa219/vditor) | 4.0.1 | MIT（内含 Lute：木兰宽松许可证第2版 / highlight.js：BSD-3-Clause / KaTeX：MIT / Material Icons：Apache-2.0） | Markdown 笔记的所见即所得编辑内核（`src/Jietu/Assets/vditor`，随包分发；许可全文见同目录 `LICENSE.txt`） |
 | .NET 运行时与 Windows SDK 投影（随包自包含分发） | .NET 10 | MIT | 运行时 |
 
 ## 数据来源

@@ -45,7 +45,7 @@ $iscc = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -F
 if (-not $iscc) {
     throw "未找到 Inno Setup 6，请确认已安装 ISCC.exe。"
 }
-Write-Host "[1/6] 找到 Inno Setup 编译器: $iscc" -ForegroundColor Green
+Write-Host "[1/7] 找到 Inno Setup 编译器: $iscc" -ForegroundColor Green
 
 # 2. 处理可能正在运行的旧进程，避免文件锁占用
 # 默认不强杀：交互式运行时询问确认；仅 -Force 或 CI 环境才自动强杀。
@@ -73,7 +73,7 @@ if ($running) {
 }
 
 # 3. 清理旧构建产物目录
-Write-Host "[2/6] 清理旧构建产物目录..." -ForegroundColor Green
+Write-Host "[2/7] 清理旧构建产物目录..." -ForegroundColor Green
 if (Test-Path $publish) {
     Remove-Item -Recurse -Force $publish
 }
@@ -83,8 +83,33 @@ if (Test-Path $dist) {
 }
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
-# 4. 执行 dotnet publish
-Write-Host "[3/6] 执行 dotnet publish (Release, win-x64, Self-Contained)..." -ForegroundColor Green
+# 4. 发布前门禁：单元测试 + 宿主页冒烟 + 编辑器资源完整性
+#    这三项都必须在打包之前跑：包一旦打出来，缺资源/坏脚本的代价是"用户那边白屏"，
+#    而在打包前失败只需要重跑一次脚本。
+Write-Host "[3/7] 发布前门禁：单元测试 / 宿主页冒烟 / 编辑器资源..." -ForegroundColor Green
+
+$vditorIndex = Join-Path $root "src\Jietu\Assets\vditor\dist\index.min.js"
+if (-not (Test-Path -LiteralPath $vditorIndex)) {
+    throw "缺少 Markdown 编辑器资源：$vditorIndex 不存在。请确认 src/Jietu/Assets/vditor 已完整检出（该目录必须入库，不能被 .gitignore 排除）。"
+}
+
+dotnet test (Join-Path $root "tests\Jietu.Tests\Jietu.Tests.csproj") -c Release --nologo
+if ($LASTEXITCODE -ne 0) {
+    throw "单元测试失败，退出码: $LASTEXITCODE"
+}
+
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    node (Join-Path $root "scripts\markdown-page-smoke.js")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Markdown 宿主页冒烟失败，退出码: $LASTEXITCODE"
+    }
+}
+else {
+    Write-Host "  -> 未找到 node，跳过宿主页冒烟（建议安装 Node.js 以启用该门禁）" -ForegroundColor Yellow
+}
+
+# 5. 执行 dotnet publish
+Write-Host "[4/7] 执行 dotnet publish (Release, win-x64, Self-Contained)..." -ForegroundColor Green
 dotnet publish (Join-Path $root "src\Jietu\Jietu.csproj") `
     -c Release `
     -r win-x64 `
@@ -109,14 +134,14 @@ if ($exeVersion -notlike "$Version*") {
 Get-ChildItem -Path $publish -Filter "*.pdb" -Recurse | Remove-Item -Force
 
 # 5. 编译 Inno Setup 安装包
-Write-Host "[4/6] 编译 Inno Setup 安装向导程序..." -ForegroundColor Green
+Write-Host "[5/7] 编译 Inno Setup 安装向导程序..." -ForegroundColor Green
 & $iscc "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "Jietu.iss")
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup 编译失败，退出码: $LASTEXITCODE"
 }
 
 # 6. 打包免安装绿色便携版 (Portable ZIP)
-Write-Host "[5/6] 制作免安装绿色便携版 (ZIP)..." -ForegroundColor Green
+Write-Host "[6/7] 制作免安装绿色便携版 (ZIP)..." -ForegroundColor Green
 if (Test-Path $tempPortable) {
     Remove-Item -Recurse -Force (Split-Path -Parent $tempPortable)
 }
@@ -144,7 +169,7 @@ Compress-Archive -Path "$tempPortable\*" -DestinationPath $portableZip -Compress
 Remove-Item -Recurse -Force (Split-Path -Parent $tempPortable)
 
 # 7. 运行自测试验证发布物质量
-Write-Host "[6/6] 运行二进制自测试验证..." -ForegroundColor Green
+Write-Host "[7/7] 运行二进制自测试验证..." -ForegroundColor Green
 $testExe = Join-Path $publish "SnapFlow.exe"
 $testProc = Start-Process -FilePath $testExe -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
 if ($testProc.ExitCode -ne 0) {

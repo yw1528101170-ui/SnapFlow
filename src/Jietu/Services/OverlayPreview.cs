@@ -444,7 +444,8 @@ internal static class OverlayPreview
             ShowOsd: true,
             OsdDisplay: "Primary",
             VaultHotkey: "Ctrl+Shift+L",
-            VaultUnlocked: true);
+            VaultUnlocked: true,
+            MarkdownHotkey: "Ctrl+Shift+M");
 
         var rows = TrayMenuModel.Build(ctx);
         var layout = TrayMenuRenderer.Measure(rows, scale);

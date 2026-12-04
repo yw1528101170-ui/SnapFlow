@@ -25,6 +25,7 @@ internal sealed class TrayController
     private readonly Func<bool> _vaultUnlocked;
     private readonly Action _showVault;
     private readonly Action _lockVault;
+    private readonly Action _showMarkdown;
     private long _lastTrayClick;
 
     public TrayController(
@@ -43,7 +44,8 @@ internal sealed class TrayController
         IntPtr ownerWindow,
         Func<bool> vaultUnlocked,
         Action showVault,
-        Action lockVault)
+        Action lockVault,
+        Action showMarkdown)
     {
         _history = history;
         _pins = pins;
@@ -61,6 +63,7 @@ internal sealed class TrayController
         _vaultUnlocked = vaultUnlocked;
         _showVault = showVault;
         _lockVault = lockVault;
+        _showMarkdown = showMarkdown;
     }
 
     public void Handle(uint message, PasteTarget foreground)
@@ -107,7 +110,8 @@ internal sealed class TrayController
             settings.ShowOsd,
             settings.OsdDisplay,
             settings.VaultHotkey,
-            _vaultUnlocked());
+            _vaultUnlocked(),
+            settings.MarkdownHotkey);
 
         switch (_tray.ShowMenu(ctx))
         {
@@ -134,6 +138,9 @@ internal sealed class TrayController
                 break;
             case TrayCommand.ShowVault:
                 _showVault();
+                break;
+            case TrayCommand.ShowMarkdown:
+                _showMarkdown();
                 break;
             case TrayCommand.LockVault:
                 _lockVault();

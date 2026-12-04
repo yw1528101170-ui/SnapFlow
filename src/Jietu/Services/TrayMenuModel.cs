@@ -93,6 +93,12 @@ internal static class TrayMenuModel
                 Label = "密码库",
                 Hint = ctx.VaultHotkey,
             },
+            new()
+            {
+                Command = TrayCommand.ShowMarkdown,
+                Label = "Markdown 笔记",
+                Hint = ctx.MarkdownHotkey,
+            },
         };
 
         if (ctx.VaultUnlocked)

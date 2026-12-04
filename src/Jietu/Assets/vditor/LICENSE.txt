@@ -1,0 +1,50 @@
+SnapFlow Markdown 笔记模块内置的第三方组件（`src/Jietu/Assets/vditor`）
+==========================================================================
+
+本目录是 Vditor 4.0.1 官方发行包 `dist` 的**按需裁剪副本**（仅保留本项目实际加载到的
+文件，共 56 个），随 SnapFlow 安装包与便携包一并分发。完整许可文本以各项目官方仓库为准。
+
+--------------------------------------------------------------------------------
+1. Vditor 4.0.1 — MIT
+   https://github.com/Vanessa219/vditor
+   文件：index.min.js、method.min.js、index.css、js/i18n/*、js/icons/*、
+        css/content-theme/*、images/*
+--------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2019-present B3log 开源, b3log.org
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+2. Vditor 内置的子组件（同样随本目录分发）
+--------------------------------------------------------------------------------
+
+| 组件 | 版本 | 许可证 | 文件 | 官方仓库 |
+| :--- | :--- | :--- | :--- | :--- |
+| Lute（Markdown 解析引擎） | 随 Vditor 4.0.1 | 木兰宽松许可证 第2版（MulanPSL-2.0） | js/lute/lute.min.js | https://github.com/88250/lute |
+| highlight.js | 11.7.0 | BSD-3-Clause | js/highlight.js/highlight.min.js、styles/*.min.css | https://github.com/highlightjs/highlight.js |
+| KaTeX | 随 Vditor 4.0.1 | MIT | js/katex/katex.min.js、katex.min.css、fonts/*.woff2 | https://github.com/KaTeX/KaTeX |
+| Material Icons（工具栏图标） | 随 Vditor 4.0.1 | Apache-2.0 | js/icons/material.js | https://github.com/google/material-design-icons |
+
+说明：
+- highlight.js 的 BSD-3-Clause 版权声明保留在其压缩文件头部，未被本项目改动。
+- Lute 采用木兰宽松许可证第2版，允许商业使用、修改与再分发，但需保留本声明。
+- 本项目未修改上述任何文件的内容，仅按加载需要裁剪了目录（未加载到的文件未随包分发）。

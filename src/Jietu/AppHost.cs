@@ -35,6 +35,8 @@ public sealed class AppHost
     private VaultSession? _vault;
     private PasswordWindow? _passwordWindow;
     private VaultBridge? _vaultBridge;
+    // Markdown 笔记窗口：惰性创建，关窗即隐藏复用（WebView2 重建一次要几十毫秒）。
+    private MarkdownWindow? _markdownWindow;
 
     /// <summary>密码库会话。UI 线程访问；组合根在设置就绪后创建。</summary>
     public VaultSession Vault => _vault ??= new VaultSession(_queue, () => _settingsApplier.Current);
@@ -73,7 +75,9 @@ public sealed class AppHost
             {
                 var target = PasteTarget.Capture();
                 NativeMethods.AllowSetForegroundWindow(Environment.ProcessId);
-                _queue.TryEnqueue(() => _trayController.Handle(message, target));
+                // 托盘消息只可能在构造完成、窗口消息循环跑起来之后到达，那时 _trayController 必然已赋值；
+                // 这里用 ! 告诉编译器这一时序，而不是把字段改成可空（那会把"早到"变成静默丢弃）。
+                _queue.TryEnqueue(() => _trayController!.Handle(message, target));
             });
         App.SessionLockedSink = _message;
         _clipboard = new ClipboardService(_message.Handle) { Paused = settings.Paused };
@@ -84,9 +88,11 @@ public sealed class AppHost
             path => _pins.UsesFile(path));
         _storeRecoveryMessage = HistoryStore.LastRecoveryMessage;
         _ingest = new ClipIngestService(_store);
-        // 识别在后台线程完成，经 UI 队列推给历史窗口原地刷新
-        _ingest.Recognized += (id, text) => _queue.TryEnqueue(() => _history.NotifyRecognized(id, text));
         _history = new HistoryWindow(this);
+        // 识别在后台线程完成，经 UI 队列推给历史窗口原地刷新。
+        // 订阅必须排在 _history 赋值之后：回调里要用的就是它，先订阅会让编译器
+        // 认为"字段可能还没赋值"（CS8602），而且真出现早到的事件也会空引用。
+        _ingest.Recognized += (id, text) => _queue.TryEnqueue(() => _history.NotifyRecognized(id, text));
         _clipboard.Captured += clip => Track(StoreClipAsync(clip));
         _tray = new TrayIcon(_message.Handle, settings.Paused);
         // Explorer 崩溃/重启后托盘图标会被系统清空，必须收到 TaskbarCreated 广播后重新添加，
@@ -191,7 +197,8 @@ public sealed class AppHost
             {
                 _vault?.Lock();
                 _toast.Show("密码库已锁定");
-            });
+            },
+            () => OpenMarkdown());
     }
 
     public AppSettings Settings => _settings;
@@ -373,6 +380,13 @@ public sealed class AppHost
         {
             _aiVisionWindow?.AllowClose();
             _aiVisionWindow?.Close();
+        });
+        // Markdown 窗口关闭前会把未保存内容落盘，所以必须先放行再关，
+        // 否则 Closing 的取消会让进程退出卡在这一步。
+        Safe(() =>
+        {
+            _markdownWindow?.AllowClose();
+            _markdownWindow?.Close();
         });
         Safe(_overlay.AllowClose);
         Safe(_toast.AllowClose);
@@ -640,6 +654,9 @@ public sealed class AppHost
             case 3:
                 ToggleVault();
                 break;
+            case 4:
+                OpenMarkdown();
+                break;
         }
     }
 
@@ -683,6 +700,25 @@ public sealed class AppHost
     public void ShowSettings(string? error = null)
     {
         EnsureSettingsWindow().Show(error);
+    }
+
+    /// <summary>唤出 Markdown 笔记窗口（托盘菜单与 Alt+M 都走这里）；path 非空时直接打开该文件。</summary>
+    public void OpenMarkdown(string? path = null)
+    {
+        _markdownWindow ??= new MarkdownWindow(this);
+        _markdownWindow.Present(path);
+    }
+
+    /// <summary>记下最近编辑的笔记，下次按热键直接接着打开。</summary>
+    public void RememberMarkdownPath(string path)
+    {
+        if (string.Equals(_settings.LastMarkdownPath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _settings.LastMarkdownPath = path;
+        _settingsApplier.Save();
     }
 
     /// <summary>唤出/隐藏密码库主窗口（热键 Alt+P、托盘菜单入口）。</summary>

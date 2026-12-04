@@ -27,6 +27,7 @@ public sealed partial class SettingsWindow : Window
     private string _regionHotkey = AppSettings.DefaultRegionHotkey;
     private string _historyHotkey = AppSettings.DefaultHistoryHotkey;
     private string _vaultHotkey = AppSettings.DefaultVaultHotkey;
+    private string _markdownHotkey = AppSettings.DefaultMarkdownHotkey;
     private readonly List<string> _ignoredProcesses = [];
     private Button? _recordingButton;
 
@@ -100,6 +101,7 @@ public sealed partial class SettingsWindow : Window
             _regionHotkey = settings.RegionHotkey;
             _historyHotkey = settings.HistoryHotkey;
             _vaultHotkey = settings.VaultHotkey;
+            _markdownHotkey = settings.MarkdownHotkey;
             RenderHotkeyKeycaps();
 
             RetentionBox.Value = settings.RetentionDays;
@@ -175,6 +177,11 @@ public sealed partial class SettingsWindow : Window
         StartRecording(VaultHotkeyBtn, VaultKeycapsHost);
     }
 
+    private void OnMarkdownHotkeyClick(object sender, RoutedEventArgs e)
+    {
+        StartRecording(MarkdownHotkeyBtn, MarkdownKeycapsHost);
+    }
+
     private void StartRecording(Button btn, StackPanel host)
     {
         EndRecording();
@@ -214,7 +221,7 @@ public sealed partial class SettingsWindow : Window
     }
 
     /// <summary>三颗可录制的热键按钮（截图 / 历史 / 密码库）：录制期间互斥禁用，结束整组恢复。</summary>
-    private Button[] HotkeyButtons => [RegionHotkeyBtn, HistoryHotkeyBtn, VaultHotkeyBtn];
+    private Button[] HotkeyButtons => [RegionHotkeyBtn, HistoryHotkeyBtn, VaultHotkeyBtn, MarkdownHotkeyBtn];
 
     private void OnHotkeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -267,6 +274,10 @@ public sealed partial class SettingsWindow : Window
         {
             _vaultHotkey = formatted;
         }
+        else if (_recordingButton == MarkdownHotkeyBtn)
+        {
+            _markdownHotkey = formatted;
+        }
 
         EndRecording();
         RenderHotkeyKeycaps();
@@ -279,16 +290,18 @@ public sealed partial class SettingsWindow : Window
         _regionHotkey = AppSettings.DefaultRegionHotkey;
         _historyHotkey = AppSettings.DefaultHistoryHotkey;
         _vaultHotkey = AppSettings.DefaultVaultHotkey;
+        _markdownHotkey = AppSettings.DefaultMarkdownHotkey;
         RenderHotkeyKeycaps();
         ApplyAndSave();
     }
 
-    /// <summary>三个热键的键帽整组重绘：任一改动都要三行一起刷，避免只更新录到的那一行。</summary>
+    /// <summary>四个热键的键帽整组重绘：任一改动都要整组一起刷，避免只更新录到的那一行。</summary>
     private void RenderHotkeyKeycaps()
     {
         RenderKeycaps(RegionKeycapsHost, _regionHotkey);
         RenderKeycaps(HistoryKeycapsHost, _historyHotkey);
         RenderKeycaps(VaultKeycapsHost, _vaultHotkey);
+        RenderKeycaps(MarkdownKeycapsHost, _markdownHotkey);
     }
 
     private void RenderKeycaps(StackPanel host, string hotkey)
@@ -341,7 +354,8 @@ public sealed partial class SettingsWindow : Window
     {
         var changed = !string.Equals(_regionHotkey, AppSettings.DefaultRegionHotkey, StringComparison.OrdinalIgnoreCase)
                       || !string.Equals(_historyHotkey, AppSettings.DefaultHistoryHotkey, StringComparison.OrdinalIgnoreCase)
-                      || !string.Equals(_vaultHotkey, AppSettings.DefaultVaultHotkey, StringComparison.OrdinalIgnoreCase);
+                      || !string.Equals(_vaultHotkey, AppSettings.DefaultVaultHotkey, StringComparison.OrdinalIgnoreCase)
+                      || !string.Equals(_markdownHotkey, AppSettings.DefaultMarkdownHotkey, StringComparison.OrdinalIgnoreCase);
         ResetHotkeysButton.IsEnabled = changed;
     }
 
@@ -630,6 +644,10 @@ public sealed partial class SettingsWindow : Window
             RegionHotkey = _regionHotkey.Trim(),
             HistoryHotkey = _historyHotkey.Trim(),
             VaultHotkey = _vaultHotkey.Trim(),
+            MarkdownHotkey = _markdownHotkey.Trim(),
+            // 结构体式赋值：不在这个初始化器里显式写出来的字段都会回到默认值，
+            // LastMarkdownPath 必须带上，否则每次保存设置就把"上次编辑的笔记"清空。
+            LastMarkdownPath = _host.Settings.LastMarkdownPath,
             VaultLockMinutes = VaultLockBox.SelectedItem is ComboBoxItem lockItem && int.TryParse(lockItem.Tag?.ToString(), out var lockMinutes) ? lockMinutes : 5,
             VaultBrowserIntegration = _host.Settings.VaultBrowserIntegration,
             RetentionDays = (int)Math.Clamp(Math.Round(retention), AppSettings.MinRetentionDays, AppSettings.MaxRetentionDays),
@@ -657,6 +675,7 @@ public sealed partial class SettingsWindow : Window
             _regionHotkey = _host.Settings.RegionHotkey;
             _historyHotkey = _host.Settings.HistoryHotkey;
             _vaultHotkey = _host.Settings.VaultHotkey;
+            _markdownHotkey = _host.Settings.MarkdownHotkey;
             RenderHotkeyKeycaps();
         }
 

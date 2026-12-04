@@ -439,7 +439,7 @@
                                 <Button x:Name="ResetHotkeysButton" Grid.Column="1" Content="恢复默认"
                                         Style="{StaticResource QuietButtonStyle}" FontSize="11.5" Padding="10,2"
                                         CornerRadius="{StaticResource RadiusButton}" Click="OnResetHotkeysClick"
-                                        ToolTipService.ToolTip="恢复为 Alt+A（截图）/ Alt+V（历史与贴图）/ Alt+P（密码库）"/>
+                                        ToolTipService.ToolTip="恢复为 Alt+A（截图）/ Alt+V（历史与贴图）/ Alt+P（密码库）/ Alt+M（Markdown 笔记）"/>
                             </Grid>
                             <Border Style="{StaticResource SettingsCardStyle}">
                                 <StackPanel>
@@ -488,6 +488,22 @@
                                         <Button x:Name="VaultHotkeyBtn" Grid.Column="2" Style="{StaticResource HotkeyButtonStyle}"
                                                 Click="OnVaultHotkeyClick" KeyDown="OnHotkeyDown" ToolTipService.ToolTip="点击后直接按下新快捷键">
                                             <StackPanel x:Name="VaultKeycapsHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/>
+                                        </Button>
+                                    </Grid>
+                                    <Rectangle Style="{StaticResource SettingsDividerStyle}"/>
+                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                        <Border Style="{StaticResource RowTileBlueStyle}">
+                                            <FontIcon Glyph="&#xE8A5;" FontSize="12" Foreground="{ThemeResource RowGlyphBlueBrush}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="Markdown 笔记" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
+                                                       Text="打开单栏、所见即所得的 Markdown 编辑窗口"/>
+                                        </StackPanel>
+                                        <Button x:Name="MarkdownHotkeyBtn" Grid.Column="2" Style="{StaticResource HotkeyButtonStyle}"
+                                                Click="OnMarkdownHotkeyClick" KeyDown="OnHotkeyDown" ToolTipService.ToolTip="点击后直接按下新快捷键">
+                                            <StackPanel x:Name="MarkdownKeycapsHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/>
                                         </Button>
                                     </Grid>
                                 </StackPanel>

@@ -13,6 +13,7 @@ internal enum TrayCommand : uint
     ClearHistory = 21,
     ShowVault = 22,
     LockVault = 23,
+    ShowMarkdown = 24,
     OpenFolder = 30,
     ClosePins = 31,
     RestoreGhostPins = 32,
@@ -36,7 +37,8 @@ internal readonly record struct TrayMenuContext(
     bool ShowOsd,
     string OsdDisplay,
     string VaultHotkey,
-    bool VaultUnlocked);
+    bool VaultUnlocked,
+    string MarkdownHotkey);
 
 internal sealed class TrayIcon : IDisposable
 {

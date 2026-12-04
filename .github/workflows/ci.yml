@@ -56,5 +56,10 @@ jobs:
       - name: 单元测试
         run: dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release --nologo
 
+      # 宿主页是手写 HTML + 内联脚本：拼错一个名字整页就白屏，而 C# 侧测试与构建都发现不了。
+      # 这个脚本用最小 DOM 桩在 Node 里把宿主页脚本跑一遍（14 项断言），不需要 WebView2。
+      - name: Markdown 宿主页冒烟（Node）
+        run: node scripts/markdown-page-smoke.js
+
       - name: 程序自检（--self-test）
         run: src/Jietu/bin/x64/Release/net10.0-windows10.0.19041.0/win-x64/SnapFlow.exe --self-test

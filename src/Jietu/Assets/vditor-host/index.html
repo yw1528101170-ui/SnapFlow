@@ -1,0 +1,1898 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SnapFlow Markdown</title>
+<link rel="stylesheet" href="https://snapflow.local/vditor/dist/index.css" />
+<style>
+  /* ═══════════════════════════════════════════════════════════════
+     1. 主题令牌
+     一处定义、全局生效。深色只换令牌，不动任何布局规则。
+     ═══════════════════════════════════════════════════════════════ */
+  :root {
+    --sf-bg: #ffffff;
+    --sf-panel: #fbfbfd;
+    --sf-fg: #1e2126;
+    --sf-fg-soft: #5b6270;
+    --sf-fg-dim: #8e959f;
+    --sf-line: #e9ebef;
+    --sf-hover: rgba(17, 24, 39, .05);
+    --sf-code-bg: #f6f7f9;
+    --sf-code-inline: #f0f2f5;
+    --sf-accent: #2f6bff;
+    --sf-accent-soft: rgba(47, 107, 255, .085);
+    --sf-quote-bg: #f7f8fa;
+    --sf-shadow: rgba(15, 23, 42, .10);
+    --sf-measure: 820px;
+  }
+
+  body[data-theme="dark"] {
+    --sf-bg: #0f1115;
+    --sf-panel: #14161b;
+    --sf-fg: #e4e8ef;
+    --sf-fg-soft: #a6adba;
+    --sf-fg-dim: #737c89;
+    --sf-line: #23262d;
+    --sf-hover: rgba(255, 255, 255, .06);
+    --sf-code-bg: #171a20;
+    --sf-code-inline: #1e222a;
+    --sf-accent: #6d9bff;
+    --sf-accent-soft: rgba(109, 155, 255, .14);
+    --sf-quote-bg: #14171d;
+    --sf-shadow: rgba(0, 0, 0, .5);
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     2. 画布
+     阅读页是一整张纸，不是"浮在灰色底上的白卡片"。
+     Vditor 会给 pre.vditor-reset 涂 --panel-background-color、
+     聚焦时再换成 --textarea-background-color，结果阅读态和编辑态
+     是两个色块。这里统一抹平成同一个背景。
+     ═══════════════════════════════════════════════════════════════ */
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--sf-bg);
+    color: var(--sf-fg);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  #host { height: 100%; }
+
+  .vditor {
+    --toolbar-height: 40px;
+    --toolbar-divider-margin-top: 10px;
+    border: none !important; border-radius: 0 !important;
+    height: 100%; background: var(--sf-bg) !important;
+    display: flex; flex-direction: column;
+    font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+
+  .vditor-content,
+  .vditor-ir,
+  .vditor-wysiwyg,
+  .vditor-preview {
+    background: var(--sf-bg) !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+  }
+
+  .vditor-resize { display: none !important; }
+
+  /* 自己接管滚动：内容区独占滚动条，避免"外层裁切 + 内层溢出"导致
+     偶尔滚不动、以及两种状态下居中位置差几像素。 */
+  .vditor-content { overflow: hidden !important; }
+
+  .vditor-ir {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    scrollbar-gutter: stable;
+  }
+
+  .vditor-ir pre.vditor-reset,
+  .vditor-wysiwyg pre.vditor-reset {
+    background: transparent !important;
+    background-color: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    height: auto !important;
+    min-height: 100%;
+  }
+
+  .vditor-ir pre.vditor-reset:focus { background-color: transparent !important; }
+
+  /* Vditor 用 ::after 再补一段底部留白，和下面的 padding 叠加就是一大段空滚，
+     阅读时尤其明显。留白交给 padding 一处控制。 */
+  .vditor-ir pre.vditor-reset:after { display: none !important; }
+
+  /* Vditor 默认把只读正文整体降到 opacity .3 并给禁止光标；
+     阅读态要的是"排版完整、只是不能改"。 */
+  .vditor-ir pre.vditor-reset[contenteditable="false"] {
+    opacity: 1 !important;
+    cursor: text !important;
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     3. 正文排版
+     目标是"像排版好的稿纸"：字号阶梯有主次、标题归它下面的段落、
+     段落之间留气口但不松散。
+     ═══════════════════════════════════════════════════════════════ */
+  .vditor-ir .vditor-reset,
+  .vditor-preview .vditor-reset,
+  .vditor-wysiwyg .vditor-reset,
+  .vditor-sv .vditor-reset {
+    max-width: var(--sf-measure) !important;
+    margin: 0 auto !important;
+    padding: 52px 40px 26vh !important;
+    box-sizing: content-box;
+    font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei",
+                 -apple-system, "Helvetica Neue", sans-serif !important;
+    font-size: 16px !important;
+    line-height: 1.85 !important;
+    color: var(--sf-fg) !important;
+    caret-color: var(--sf-accent);
+    overflow-wrap: break-word;
+    word-break: normal;
+    /* 兜底：内容实在折不下的极端表格/长链接在正文容器里横向滚动，而不是把窗口撑宽。 */
+    overflow-x: auto;
+  }
+
+  /* 阅读态：底部留白收一半。编辑时要给"写到屏幕最后一行的光标"腾出位置，
+     纯阅读不需要那么长的空白。 */
+  body:not(.sf-editing) .vditor-ir .vditor-reset {
+    padding-bottom: 12vh !important;
+  }
+
+  .vditor-reset > :first-child { margin-top: 0 !important; }
+
+  .vditor-reset h1,
+  .vditor-reset h2,
+  .vditor-reset h3,
+  .vditor-reset h4,
+  .vditor-reset h5,
+  .vditor-reset h6 {
+    font-weight: 600 !important;
+    line-height: 1.34 !important;
+    color: var(--sf-fg) !important;
+    letter-spacing: -.011em;
+  }
+
+  /* 标题的上间距一律大于下间距：视觉上标题才会"跟着"它下面的正文走，
+     而不是浮在两段之间。 */
+  .vditor-reset h1 { font-size: 1.95em !important; margin: 1.35em 0 .62em !important; }
+  .vditor-reset h2 { font-size: 1.4em !important;  margin: 1.95em 0 .6em !important;
+                     padding-bottom: .3em; border-bottom: 1px solid var(--sf-line); }
+  .vditor-reset h3 { font-size: 1.16em !important; margin: 1.7em 0 .5em !important; }
+  .vditor-reset h4 { font-size: 1.04em !important; margin: 1.45em 0 .42em !important; }
+  .vditor-reset h5 { font-size: .96em !important;  margin: 1.3em 0 .4em !important; }
+  .vditor-reset h6 { font-size: .9em !important;   margin: 1.2em 0 .4em !important;
+                     color: var(--sf-fg-soft) !important; }
+
+  .vditor-reset p,
+  .vditor-reset li,
+  .vditor-reset td,
+  .vditor-reset th { line-height: 1.85 !important; }
+
+  .vditor-reset p { margin: .78em 0 !important; }
+
+  /* Markdown 里的空行会变成"只有换行的段落"。逐行照搬就是一大块空白，
+     阅读态直接不占位（段间距已经表达了分隔），编辑态留半行方便点进去。 */
+  .vditor-reset p:empty,
+  .vditor-reset p:has(> br:only-child) {
+    margin: 0 !important;
+    line-height: 1.15 !important;
+  }
+
+  body:not(.sf-editing) .vditor-ir .vditor-reset > .vditor-ir__node:has(> p:empty),
+  body:not(.sf-editing) .vditor-ir .vditor-reset > .vditor-ir__node:has(> p > br:only-child) {
+    display: none !important;
+  }
+
+  .vditor-reset ul,
+  .vditor-reset ol { padding-left: 1.45em !important; margin: .55em 0 !important; }
+  .vditor-reset li { margin: .26em 0 !important; }
+  .vditor-reset li > ul,
+  .vditor-reset li > ol { margin: .2em 0 !important; }
+
+  .vditor-reset blockquote {
+    margin: 1.1em 0 !important;
+    padding: .72em 1.15em !important;
+    border-left: 2.5px solid var(--sf-accent) !important;
+    background: var(--sf-quote-bg) !important;
+    border-radius: 0 8px 8px 0 !important;
+    color: var(--sf-fg) !important;
+  }
+
+  .vditor-reset blockquote > :first-child { margin-top: 0 !important; }
+  .vditor-reset blockquote > :last-child { margin-bottom: 0 !important; }
+  .vditor-reset blockquote p { margin: .38em 0 !important; }
+
+  .vditor-reset hr {
+    border: none !important;
+    border-top: 1px solid var(--sf-line) !important;
+    margin: 2em 0 !important;
+  }
+
+  .vditor-reset a {
+    color: var(--sf-accent) !important;
+    text-decoration: none;
+    border-bottom: 1px solid transparent;
+    transition: border-color .14s ease;
+  }
+
+  .vditor-reset a:hover { border-bottom-color: var(--sf-accent); }
+
+  .vditor-reset img {
+    border-radius: 8px;
+    max-width: 100%;
+    box-shadow: 0 0 0 1px var(--sf-line);
+    transition: box-shadow .16s ease;
+  }
+
+  .vditor-reset img:hover { box-shadow: 0 0 0 1px var(--sf-line), 0 8px 24px var(--sf-shadow); }
+  .vditor-reset img { cursor: zoom-in; }
+
+  /* 中英文之间自动补一点间距（Chromium 140+ 支持；不支持时静默忽略，不影响排版）。 */
+  .vditor-reset { text-autospace: ideograph-alpha ideograph-numeric; }
+
+  /* 图片加载失败：只加内联样式，不动 DOM 结构（IR 模式从 DOM 反推 Markdown）。 */
+  .vditor-reset img.sf-img-fail {
+    opacity: .28;
+    outline: 2px dashed var(--sf-fg-dim);
+    outline-offset: 3px;
+    border-radius: 8px;
+    cursor: default;
+  }
+
+  /* 链接地址 / 图片失败提示：固定在左下角的同一条胶囊里，不进正文。 */
+  #sfTip {
+    position: fixed;
+    left: 16px;
+    bottom: 12px;
+    z-index: 65;
+    max-width: min(680px, 72vw);
+    padding: 5px 11px;
+    border: 1px solid var(--sf-line);
+    border-radius: 8px;
+    background: var(--sf-panel);
+    color: var(--sf-fg-soft);
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: 0 10px 28px -16px var(--sf-shadow);
+    opacity: 0;
+    transform: translateY(4px);
+    pointer-events: none;
+    transition: opacity .14s ease, transform .14s ease;
+  }
+
+  #sfTip.sf-show { opacity: 1; transform: none; }
+
+  /* 行内代码：只做"底色 + 圆角"，不加边框——正文里的边框会显得碎。 */
+  .vditor-reset code:not(.hljs):not([class*="language-"]) {
+    background: var(--sf-code-inline) !important;
+    border-radius: 4px;
+    padding: .14em .38em;
+    font-family: "Cascadia Mono", "Consolas", "JetBrains Mono", monospace !important;
+    font-size: .89em;
+  }
+
+  /* 代码块：只有"渲染出来的那一块"是面板。
+     IR 模式下每个代码块里有两段 <pre>：源码标记（vditor-ir__marker--pre）与渲染结果
+     （vditor-ir__preview）。两段都涂背景就会出现"面板里套面板"，所以只给后者上样式。 */
+  .vditor-ir__node[data-type="code-block"] {
+    position: relative;
+    margin: 1.15em 0 !important;
+  }
+
+  .vditor-reset pre.vditor-ir__preview {
+    background: var(--sf-code-bg) !important;
+    border: 1px solid var(--sf-line) !important;
+    border-radius: 10px !important;
+    padding: 0 !important;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* 源码标记行（```lang）：编辑态才出现，保持成一条没有底色的辅助线。 */
+  .vditor-reset pre.vditor-ir__marker--pre {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    overflow: visible;
+  }
+
+  .vditor-reset pre.vditor-ir__preview > code {
+    padding: 16px 18px !important;
+    line-height: 1.65 !important;
+    font-family: "Cascadia Mono", "Consolas", "JetBrains Mono", monospace !important;
+    font-size: 13px !important;
+    display: block;
+    overflow-x: auto;
+  }
+
+  /* 行号：Vditor 用 .vditor-linenumber__rows 的计数器画，位置靠 code 的 padding-left 腾出来。
+     我们把 code 的内边距收窄了，所以这里要按自己的版式重新对一遍。 */
+  .vditor-reset pre.vditor-ir__preview > code.vditor-linenumber {
+    padding-left: 3.6em !important;
+  }
+
+  .vditor-reset .vditor-linenumber__rows {
+    top: 16px;
+    width: 2.6em;
+  }
+
+  .vditor-reset .vditor-linenumber__rows > span::before {
+    color: var(--sf-fg-dim) !important;
+    opacity: .6;
+    padding-right: .9em;
+  }
+
+  /* 阅读态：把 ``` 开栅栏标记也收掉。它没有 vditor-ir__marker 类，
+     不在上面那条"隐藏所有语法标记"的规则里，会在面板上方白占一行。 */
+  body:not(.sf-editing) .vditor-ir__node[data-type="code-block"] > span[data-type="code-block-open-marker"] {
+    display: none !important;
+  }
+
+  /* 语言角标：直接复用 Vditor 已经渲染出来的语言标记 span，不往 DOM 里写任何东西
+     （IR 模式是从 DOM 反推 Markdown 的，多写一个属性都可能把脏数据存回用户的文件）。
+     阅读态把它从"隐藏的语法标记"改成骑在面板上边框上的小标签。 */
+  body:not(.sf-editing) .vditor-ir__node[data-type="code-block"] > span[data-type="code-block-info"] {
+    display: inline-block !important;
+    position: absolute;
+    top: -8px;
+    left: 14px;
+    z-index: 2;
+    /* Vditor 把所有 marker 折叠成 width:0;height:0;overflow:hidden（光标进入该块才展开），
+       这里必须逐项复位，否则角标会是一个 0×0 的透明盒子。 */
+    width: auto;
+    height: auto;
+    overflow: visible;
+    padding: 0 6px;
+    font-size: 10.5px !important;
+    line-height: 16px;
+    letter-spacing: .04em;
+    color: var(--sf-fg-dim);
+    background: var(--sf-bg);
+    border-radius: 4px;
+    opacity: 1 !important;
+    pointer-events: none;
+    text-transform: lowercase;
+  }
+
+  /* 表格：只留横向分隔线（外框 + 表头 + 行），比九宫格清爽得多。
+     Vditor 给表格写死了 display:block + overflow:auto + word-break:keep-all：
+     前两个让表格自己在自己的框里横向滚动（我们要的），但 keep-all 会让中文单元格
+     永远不折行——一行长中文就把整张表撑成横向滚动条。这里把折行规则改回正常，
+     于是"能折就折、实在放不下才滚动"。 */
+  .vditor-reset table {
+    border-collapse: collapse !important;
+    margin: 1.2em 0 !important;
+    border: 1px solid var(--sf-line) !important;
+    border-radius: 8px;
+    max-width: 100%;
+    word-break: normal !important;
+  }
+
+  .vditor-reset th,
+  .vditor-reset td {
+    padding: .55em .9em !important;
+    border: 0 !important;
+    border-bottom: 1px solid var(--sf-line) !important;
+  }
+
+  .vditor-reset tr:last-child td { border-bottom: 0 !important; }
+  .vditor-reset th { background: var(--sf-code-bg) !important; font-weight: 600 !important; }
+  .vditor-reset tbody tr:hover { background: var(--sf-hover); }
+
+  /* 单元格正常折行（和 GitHub 一致）：横向滚动只是"内容实在放不下"时的兜底。
+     Vditor 给单元格写死了 white-space: nowrap（表格一律横向滚动），
+     中文笔记里这意味着"一行长中文就把整张表撑成滚动条"，所以这里改回可折行。
+     选择器要带 table 才压得过 Vditor 的 `.vditor-reset table td`（同特异性、靠后声明取胜）。 */
+  .vditor-reset table th,
+  .vditor-reset table td {
+    word-break: normal;
+    white-space: normal;
+    /* 列太窄会把"默认快捷键"这种短标签压成三行。给一个下限，
+       列数实在太多时（10 列以上）表格会超出正文宽度，这时才出现横向滚动条。 */
+    min-width: 5.2em;
+  }
+
+  .vditor-reset input[type="checkbox"] { accent-color: var(--sf-accent); }
+
+  /* 引用定义 / 脚注这类"附录块"：存在，但不抢正文。 */
+  .vditor-ir div[data-type="link-ref-defs-block"],
+  .vditor-ir div[data-type="footnotes-block"] {
+    color: var(--sf-fg-dim) !important;
+    font-size: .88em !important;
+    border-top: 1px solid var(--sf-line);
+    padding-top: 12px;
+    margin-top: 28px !important;
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     4. 语法标记
+     Vditor 只在"光标所在块"展开 IR 标记，这和 Typora 一致；
+     但默认颜色偏重，压淡、收小，让它成为辅助线而不是正文。
+     ═══════════════════════════════════════════════════════════════ */
+  .vditor-ir .vditor-reset .vditor-ir__marker,
+  .vditor-ir .vditor-reset .vditor-ir__marker--pre,
+  .vditor-ir .vditor-reset .vditor-ir__marker--heading,
+  .vditor-ir .vditor-reset .vditor-ir__marker--bi,
+  .vditor-ir .vditor-reset .vditor-ir__marker--link,
+  .vditor-ir .vditor-reset .vditor-ir__marker--title {
+    color: var(--sf-fg-dim) !important;
+    opacity: .4 !important;
+    font-size: .8em !important;
+    font-weight: 400 !important;
+  }
+
+  /* 阅读态：标记彻底不出现，正文只剩排版结果。 */
+  body:not(.sf-editing) .vditor-ir .vditor-reset [class*="vditor-ir__marker"] {
+    display: none !important;
+  }
+
+  /* Vditor IR 会在每个标题左侧用 float 伪元素画 "H1/H2/H3…" 的块类型标签，
+     内容写死在样式表里（content: 'H1'），Typora 没有这个东西，整组关掉。
+     代码块 / YAML / 数学块的 ::before/::after 也要一起关：它们的内容是一个空格，
+     本意是给展开态的 ``` 标记留位置，但正文是 white-space: pre-wrap，
+     这个空格会各撑出一整行（上下合计约 59px 的死空间）。 */
+  .vditor-ir .vditor-reset > h1:before,
+  .vditor-ir .vditor-reset > h2:before,
+  .vditor-ir .vditor-reset > h3:before,
+  .vditor-ir .vditor-reset > h4:before,
+  .vditor-ir .vditor-reset > h5:before,
+  .vditor-ir .vditor-reset > h6:before,
+  .vditor-ir div[data-type="link-ref-defs-block"]:before,
+  .vditor-ir div[data-type="footnotes-block"]:before,
+  .vditor-ir .vditor-toc:before,
+  body:not(.sf-editing) .vditor-ir__node[data-type="code-block"]:before,
+  body:not(.sf-editing) .vditor-ir__node[data-type="code-block"]:after,
+  body:not(.sf-editing) .vditor-ir__node[data-type="yaml-front-matter"]:before,
+  body:not(.sf-editing) .vditor-ir__node[data-type="yaml-front-matter"]:after,
+  body:not(.sf-editing) .vditor-ir__node[data-type="math-block"]:before,
+  body:not(.sf-editing) .vditor-ir__node[data-type="math-block"]:after {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* IR 模式每个块外面还套了一层 node，它自己的 margin 会和段落间距叠加。 */
+  .vditor-ir .vditor-reset > .vditor-ir__node,
+  .vditor-wysiwyg .vditor-reset > .vditor-ir__node {
+    margin: 0 !important;
+  }
+
+  /* 标题跳转时别顶到可视区最上沿 */
+  .vditor-reset h1,
+  .vditor-reset h2,
+  .vditor-reset h3,
+  .vditor-reset h4 { scroll-margin-top: 20px; }
+
+  /* 选中色：默认深蓝在浅色正文里太重。 */
+  .vditor-reset ::selection { background: rgba(47, 107, 255, .2); }
+  body[data-theme="dark"] .vditor-reset ::selection { background: rgba(109, 155, 255, .28); }
+
+  .vditor-reset li::marker { color: var(--sf-fg-dim); }
+
+  /* ═══════════════════════════════════════════════════════════════
+     5. 工具栏
+     只在编辑态出现。40px、无阴影、图标 15px，右侧留出「完成」的位置。
+     ═══════════════════════════════════════════════════════════════ */
+  body:not(.sf-editing) .vditor-toolbar { display: none !important; }
+
+  /* 两态复用同一个 IR 容器，只切"能不能改"，不切渲染模式：
+     排版像素级一致，也不依赖预览面板的异步渲染。 */
+  body.sf-editing .vditor-preview,
+  body.sf-editing .vditor-sv,
+  body.sf-editing .vditor-wysiwyg { display: none !important; }
+
+  .vditor-toolbar {
+    display: flex !important;
+    align-items: center;
+    gap: 1px;
+    flex: none;
+    height: 40px !important;
+    padding: 0 82px 0 8px !important;
+    background: var(--sf-bg) !important;
+    border-bottom: 1px solid var(--sf-line) !important;
+    box-shadow: none !important;
+    animation: sf-toolbar-in .16s ease;
+  }
+
+  @keyframes sf-toolbar-in {
+    from { opacity: 0; transform: translateY(-3px); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  .vditor-toolbar__item { float: none !important; }
+
+  .vditor-toolbar__item .vditor-tooltipped {
+    width: 28px !important;
+    height: 28px !important;
+    padding: 0 !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    color: var(--sf-fg-soft) !important;
+    transition: background-color .14s ease, color .14s ease;
+  }
+
+  .vditor-toolbar__item .vditor-tooltipped:hover {
+    background-color: var(--sf-hover) !important;
+    color: var(--sf-fg) !important;
+  }
+
+  .vditor-toolbar__item svg { width: 16px; height: 16px; }
+  .vditor-toolbar__item input { width: 28px !important; height: 28px !important; }
+
+  .vditor-toolbar__divider {
+    float: none !important;
+    height: 16px !important;
+    border-left: 1px solid var(--sf-line) !important;
+    margin: 0 7px !important;
+  }
+
+  .vditor-counter {
+    margin-left: auto !important;
+    padding: 0 4px !important;
+    background: transparent !important;
+    color: var(--sf-fg-dim) !important;
+    font-size: 11px !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vditor-tooltipped__n,
+  .vditor-tooltipped__s { font-size: 11px !important; }
+
+  /* 「完成」：编辑态唯一的显式出口，放在工具栏右端。 */
+  #sfDone {
+    position: fixed;
+    top: 7px;
+    right: 14px;
+    z-index: 62;
+    display: none;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 11px 0 9px;
+    border: 1px solid var(--sf-line);
+    border-radius: 7px;
+    background: var(--sf-panel);
+    color: var(--sf-fg-soft);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+  }
+
+  body.sf-editing #sfDone { display: flex; }
+  #sfDone:hover { background: var(--sf-accent-soft); border-color: transparent; color: var(--sf-accent); }
+  #sfDone .sf-done-mark { font-size: 11px; opacity: .85; }
+
+  /* ═══════════════════════════════════════════════════════════════
+     6. 大纲抽屉
+     ═══════════════════════════════════════════════════════════════ */
+  #sfOutline {
+    position: fixed;
+    left: 0; top: 40px; bottom: 0;
+    width: 264px;
+    display: flex;
+    flex-direction: column;
+    background: var(--sf-panel);
+    border-right: 1px solid var(--sf-line);
+    z-index: 45;
+    transform: translateX(-102%);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform .2s cubic-bezier(.2,.8,.2,1), opacity .18s ease;
+  }
+
+  body.sf-outline-open #sfOutline {
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+    box-shadow: 8px 0 28px -18px var(--sf-shadow);
+  }
+
+  /* 阅读态没有工具栏，抽屉贴顶；编辑态让出工具栏那 40px。 */
+  body:not(.sf-editing) #sfOutline { top: 0; }
+
+  .sf-outline-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 14px 9px 16px;
+  }
+
+  .sf-outline-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    color: var(--sf-fg-dim);
+    text-transform: uppercase;
+  }
+
+  .sf-outline-count {
+    min-width: 18px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: var(--sf-hover);
+    color: var(--sf-fg-dim);
+    font-size: 10.5px;
+    line-height: 17px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sf-outline-list {
+    flex: 1;
+    overflow: auto;
+    padding: 2px 8px 16px;
+  }
+
+  .sf-outline-list::-webkit-scrollbar { width: 6px; }
+
+  .sf-outline-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--sf-fg-soft);
+    padding: 6px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background-color .12s ease, color .12s ease, box-shadow .12s ease;
+  }
+
+  .sf-outline-item:hover { background: var(--sf-hover); color: var(--sf-fg); }
+
+  .sf-outline-l2 { padding-left: 22px; font-size: 12.5px; }
+  .sf-outline-l3 { padding-left: 34px; font-size: 12px; opacity: .86; }
+  .sf-outline-l4 { padding-left: 46px; font-size: 11.5px; opacity: .74; }
+
+  /* 当前章节：强调色 + 左侧竖条，扫一眼就知道读到哪了。 */
+  .sf-outline-item.sf-outline-active {
+    background: var(--sf-accent-soft);
+    color: var(--sf-accent);
+    font-weight: 600;
+    opacity: 1;
+    box-shadow: inset 2px 0 0 var(--sf-accent);
+  }
+
+  .sf-outline-empty {
+    cursor: default;
+    color: var(--sf-fg-dim);
+    font-size: 12px;
+    padding: 10px;
+    white-space: normal;
+  }
+
+  .sf-outline-empty:hover { background: transparent; color: var(--sf-fg-dim); }
+
+  .sf-outline-foot {
+    flex: none;
+    padding: 8px 16px 12px;
+    border-top: 1px solid var(--sf-line);
+    color: var(--sf-fg-dim);
+    font-size: 11px;
+  }
+
+  /* 抽屉打开时把正文让开，避免盖住第一列字 */
+  body.sf-outline-open .vditor-content { padding-left: 264px; }
+  .vditor-content { transition: padding-left .2s cubic-bezier(.2,.8,.2,1); }
+
+  /* ═══════════════════════════════════════════════════════════════
+     7. 专注模式
+     ═══════════════════════════════════════════════════════════════ */
+  .vditor-ir .vditor-reset > *,
+  .vditor-wysiwyg .vditor-reset > * { transition: opacity .2s ease; }
+
+  body.sf-focus .vditor-ir .vditor-reset > .sf-dim,
+  body.sf-focus .vditor-wysiwyg .vditor-reset > .sf-dim { opacity: .3 !important; }
+
+  /* ═══════════════════════════════════════════════════════════════
+     8. 阅读进度条
+     2px，只在阅读态、且确实滚动了才出现。
+     ═══════════════════════════════════════════════════════════════ */
+  #sfProgress {
+    position: fixed;
+    top: 0; left: 0;
+    height: 2px;
+    width: 0;
+    z-index: 70;
+    background: var(--sf-accent);
+    border-radius: 0 2px 2px 0;
+    opacity: 0;
+    transition: opacity .3s ease, width .1s linear;
+    pointer-events: none;
+  }
+
+  body.sf-editing #sfProgress { opacity: 0 !important; }
+
+  /* ═══════════════════════════════════════════════════════════════
+     9. 阅读提示 / 空态 / 启动态
+     ═══════════════════════════════════════════════════════════════ */
+  #sfReadHint {
+    position: fixed;
+    left: 50%;
+    bottom: 34px;
+    transform: translateX(-50%);
+    font-size: 11.5px;
+    color: var(--sf-fg-dim);
+    background: var(--sf-bg);
+    padding: 6px 14px;
+    border: 1px solid var(--sf-line);
+    border-radius: 999px;
+    pointer-events: none;
+    z-index: 20;
+    opacity: 0;
+    transition: opacity .24s ease;
+    box-shadow: 0 6px 20px -12px var(--sf-shadow);
+    white-space: nowrap;
+  }
+
+  body.sf-editing #sfReadHint { opacity: 0 !important; }
+
+  #emptyHint {
+    position: fixed;
+    left: 50%;
+    top: 36%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    pointer-events: none;
+    z-index: 10;
+    transition: opacity .18s ease;
+  }
+
+  #emptyHint .sf-empty-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--sf-fg-soft);
+    letter-spacing: .01em;
+  }
+
+  #emptyHint .sf-empty-sub {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--sf-fg-dim);
+  }
+
+  #emptyHint kbd {
+    display: inline-block;
+    min-width: 16px;
+    padding: 1px 5px;
+    margin: 0 1px;
+    border: 1px solid var(--sf-line);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    background: var(--sf-panel);
+    font-family: inherit;
+    font-size: 10.5px;
+    line-height: 15px;
+    color: var(--sf-fg-dim);
+  }
+
+  #sfBoot {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: var(--sf-bg);
+    color: var(--sf-fg-dim);
+    font-size: 12px;
+    transition: opacity .22s ease;
+  }
+
+  #sfBoot.sf-boot-hide { opacity: 0; }
+  #sfBoot .sf-boot-dot {
+    width: 12px; height: 12px;
+    border: 1.5px solid var(--sf-line);
+    border-top-color: var(--sf-accent);
+    border-radius: 50%;
+    animation: sf-spin .7s linear infinite;
+  }
+
+  @keyframes sf-spin { to { transform: rotate(360deg); } }
+
+  /* ═══════════════════════════════════════════════════════════════
+     10. 查找 / 替换栏
+     WebView2 没有浏览器查找面板，这里自带一条：输入即时计数，
+     Enter / Shift+Enter 上下跳，Ctrl+H（或「替换」按钮）展开替换行。
+     替换走 execCommand("insertText")：浏览器默认编辑命令，撤销栈不受影响。
+     ═══════════════════════════════════════════════════════════════ */
+  #sfFind {
+    position: fixed;
+    top: 52px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 60;
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 5px 7px 5px 9px;
+    background: var(--sf-panel);
+    border: 1px solid var(--sf-line);
+    border-radius: 10px;
+    box-shadow: 0 14px 38px -18px var(--sf-shadow), 0 2px 6px -3px var(--sf-shadow);
+    font-size: 12px;
+    color: var(--sf-fg-soft);
+    animation: sf-find-in .14s ease;
+  }
+
+  @keyframes sf-find-in {
+    from { opacity: 0; transform: translate(-50%, -5px); }
+    to   { opacity: 1; transform: translate(-50%, 0); }
+  }
+
+  #sfFind.sf-open { display: flex; }
+  body:not(.sf-editing) #sfFind { top: 14px; }
+
+  .sf-find-row { display: flex; align-items: center; gap: 2px; }
+
+  #sfReplaceRow {
+    display: none;
+    margin-top: 5px;
+    padding-top: 6px;
+    border-top: 1px solid var(--sf-line);
+  }
+
+  #sfFind.sf-replace #sfReplaceRow { display: flex; }
+
+  #sfFindInput,
+  #sfReplaceInput {
+    width: 186px;
+    height: 24px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--sf-fg);
+    font: inherit;
+    outline: none;
+  }
+
+  #sfFindInput::placeholder,
+  #sfReplaceInput::placeholder { color: var(--sf-fg-dim); }
+
+  #sfFind button {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--sf-fg-soft);
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  #sfFind button:hover { background: var(--sf-hover); color: var(--sf-fg); }
+
+  /* 文字按钮（替换 / 全部）：突破 24px 图标按钮的定宽 */
+  #sfFind .sf-text-btn { width: auto !important; padding: 0 8px !important; font-size: 11px !important; }
+
+  #sfFindCount {
+    min-width: 42px;
+    text-align: right;
+    color: var(--sf-fg-dim);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  #sfFind .sf-find-sep {
+    width: 1px;
+    height: 14px;
+    margin: 0 3px;
+    background: var(--sf-line);
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     11. 图片灯箱
+     ═══════════════════════════════════════════════════════════════ */
+  #sfLightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 32px 64px;
+    background: rgba(12, 14, 18, .62);
+    -webkit-backdrop-filter: blur(7px);
+    backdrop-filter: blur(7px);
+    cursor: zoom-out;
+    animation: sf-fade .16s ease;
+  }
+
+  @keyframes sf-fade { from { opacity: 0; } to { opacity: 1; } }
+
+  #sfLightbox.sf-open { display: flex; }
+
+  #sfLightbox img {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 8px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
+  }
+
+  #sfLightbox .sf-lightbox-hint {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    color: rgba(255, 255, 255, .62);
+    font-size: 11.5px;
+    pointer-events: none;
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     12. 滚动条
+     ═══════════════════════════════════════════════════════════════ */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--sf-line);
+    border-radius: 99px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--sf-fg-dim); }
+
+  /* ═══════════════════════════════════════════════════════════════
+     13. 打印 / 导出 PDF
+     WebView2 没有打印入口，但样式仍要准备好：去掉一切浮层与外框，
+     正文按纸张宽度排，代码块与表格不跨页断开。
+     ═══════════════════════════════════════════════════════════════ */
+  @media print {
+    #sfOutline, #sfFind, #sfTip, #sfReadHint, #emptyHint, #sfProgress,
+    #sfDone, #sfBoot, #sfLightbox, .vditor-toolbar, .vditor-counter, .vditor-copy {
+      display: none !important;
+    }
+
+    html, body { height: auto; overflow: visible; background: #fff; }
+    .vditor, .vditor-content, .vditor-ir { height: auto !important; overflow: visible !important; }
+    .vditor-ir pre.vditor-reset { max-width: none !important; padding: 0 !important; }
+    body.sf-outline-open .vditor-content { padding-left: 0 !important; }
+    .vditor-reset pre, .vditor-reset table, .vditor-reset blockquote { break-inside: avoid; }
+    .vditor-reset h1, .vditor-reset h2, .vditor-reset h3 { break-after: avoid; }
+    .vditor-ir .vditor-reset [class*="vditor-ir__marker"] { display: none !important; }
+  }
+</style>
+</head>
+<body data-theme="light">
+<div id="host"></div>
+<div id="sfProgress"></div>
+
+<aside id="sfOutline">
+  <div class="sf-outline-head">
+    <span id="sfOutlineTitle" class="sf-outline-title">大纲</span>
+    <span id="sfOutlineCount" class="sf-outline-count">0</span>
+  </div>
+  <div id="sfOutlineList" class="sf-outline-list"></div>
+  <div class="sf-outline-foot">F9 收起 · 点击跳转</div>
+</aside>
+
+<div id="emptyHint">
+  <div class="sf-empty-title">开始写点什么</div>
+  <div class="sf-empty-sub">直接键入即可排版 · <kbd>Ctrl</kbd> + <kbd>S</kbd> 保存</div>
+</div>
+
+<div id="sfReadHint">单击正文开始编辑 · Ctrl+F 查找 · Ctrl+H 替换</div>
+
+<button id="sfDone" type="button" title="回到阅读模式（Esc）">
+  <span class="sf-done-mark">✓</span>完成
+</button>
+
+<div id="sfFind">
+  <div class="sf-find-row">
+    <input id="sfFindInput" type="text" placeholder="查找…" spellcheck="false" autocomplete="off" />
+    <span id="sfFindCount">—</span>
+    <span class="sf-find-sep"></span>
+    <button id="sfFindPrev" type="button" title="上一个（Shift+Enter）">↑</button>
+    <button id="sfFindNext" type="button" title="下一个（Enter）">↓</button>
+    <button id="sfFindSwap" type="button" class="sf-text-btn" title="展开替换行（Ctrl+H）">替换</button>
+    <button id="sfFindClose" type="button" title="关闭（Esc）">✕</button>
+  </div>
+  <div id="sfReplaceRow" class="sf-find-row">
+    <input id="sfReplaceInput" type="text" placeholder="替换为…" spellcheck="false" autocomplete="off" />
+    <button id="sfReplaceOne" type="button" class="sf-text-btn" title="替换当前一处（Enter）">替换</button>
+    <button id="sfReplaceAll" type="button" class="sf-text-btn" title="替换全部">全部</button>
+  </div>
+</div>
+
+<div id="sfLightbox">
+  <img id="sfLightboxImg" alt="" />
+  <div class="sf-lightbox-hint">点击任意位置或按 Esc 关闭</div>
+</div>
+
+<div id="sfTip" role="status" aria-live="polite"></div>
+
+<div id="sfBoot"><div class="sf-boot-dot"></div><div>正在打开笔记…</div></div>
+
+<script src="https://snapflow.local/vditor/dist/index.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  var THEME = "light";
+  var MODE = "ir";
+  var CDN = "https://snapflow.local/vditor";
+  var editor = null;
+  var booted = false;
+  var outlineOpen = false;
+  var focusMode = false;
+  var readingMode = true;
+
+  function post(type, payload) {
+    if (!window.chrome || !window.chrome.webview) { return; }
+    window.chrome.webview.postMessage(JSON.stringify({ type: type, payload: payload === undefined ? "" : payload }));
+  }
+
+  // ── 变更上报：节流 140ms + 可强制 flush ─────────────────────────────
+  // 每敲一个字就把全文 JSON 过一遍进程边界，长文档会把打字拖慢；
+  // 但"节流"必须配一个 flush 出口，否则用户打完最后一个字立刻 Ctrl+S 会存下上一版。
+  var changeTimer = null;
+  var changePending = false;
+
+  function queueChange() {
+    if (!booted) { return; }
+    changePending = true;
+    if (changeTimer) { return; }
+    changeTimer = setTimeout(flushChange, 140);
+  }
+
+  function flushChange(force) {
+    if (changeTimer) { clearTimeout(changeTimer); changeTimer = null; }
+    if ((!changePending && !force) || !editor) { return; }
+    changePending = false;
+    var text = "";
+    try { text = editor.getValue(); } catch (e) { text = ""; }
+    post("change", text);
+  }
+
+  function hideBoot() {
+    var b = document.getElementById("sfBoot");
+    if (!b) { return; }
+    b.classList.add("sf-boot-hide");
+    setTimeout(function () { if (b.parentNode) { b.parentNode.removeChild(b); } }, 260);
+  }
+
+  function setTheme(theme) {
+    var dark = theme === "dark";
+    document.body.setAttribute("data-theme", dark ? "dark" : "light");
+    if (!editor) { return; }
+    try {
+      editor.setTheme(dark ? "dark" : "classic", dark ? "dark" : "light", dark ? "github-dark" : "github");
+    } catch (e) {
+      post("error", String(e));
+    }
+  }
+
+  // 空文档提示只在真空文档时出现，用户敲第一个字就收起来。
+  // 参数是 Vditor 递过来的当前文本（省一次全文序列化），没给才自己去取。
+  function updateEmptyHint(text) {
+    var hint = document.getElementById("emptyHint");
+    if (!hint) { return; }
+    if (typeof text !== "string") {
+      try { text = editor ? editor.getValue() : ""; } catch (e) { text = ""; }
+    }
+    var empty = text.trim().length === 0;
+    hint.style.opacity = empty ? "1" : "0";
+    hint.style.visibility = empty ? "visible" : "hidden";
+  }
+
+  function toggleOutline() {
+    outlineOpen = !outlineOpen;
+    document.body.classList.toggle("sf-outline-open", outlineOpen);
+    if (outlineOpen) { buildOutline(); }
+  }
+
+  // ── 滚动容器 ───────────────────────────────────────────────────────
+  // 内容区由 CSS 固定成 .vditor-ir 独占滚动，这里仍做一次探测兜底：
+  // 万一将来 Vditor 改了结构，也能找到真正在滚的那个元素。
+  function scroller() {
+    var ir = document.querySelector(".vditor-ir");
+    if (ir && ir.scrollHeight > ir.clientHeight + 4) { return ir; }
+    var content = document.querySelector(".vditor-content");
+    if (content && content.scrollHeight > content.clientHeight + 4) { return content; }
+    return ir || content;
+  }
+
+  // ── 阅读进度 ───────────────────────────────────────────────────────
+  function updateProgress() {
+    var bar = document.getElementById("sfProgress");
+    var el = scroller();
+    if (!bar || !el) { return; }
+
+    var max = (el.scrollHeight || 0) - (el.clientHeight || 0);
+    if (!isFinite(max) || max < 80) {
+      bar.style.opacity = "0";
+      return;
+    }
+    var ratio = Math.min(1, Math.max(0, el.scrollTop / max));
+    bar.style.width = (ratio * 100).toFixed(2) + "%";
+    bar.style.opacity = (readingMode && ratio > 0.004 && ratio < 0.999) ? "1" : "0";
+  }
+
+  // ── 大纲 ─────────────────────────────────────────────────────────────
+  // 直接从 DOM 取顶层标题，而不是逐行扫 Markdown：
+  // ① 少一次全文切分（长文档每次键入都要跑一遍）；
+  // ② 目录条目与跳转目标天然一一对应，不会因为引用块里的标题错位；
+  // ③ # 号这类语法标记是渲染出来的 span，克隆后剔掉就是干净的标题文本。
+  var outlineTimer = null;
+  var headingCache = [];
+  var activeHeading = -1;
+
+  function headingNodes() {
+    var reset = document.querySelector(".vditor-ir .vditor-reset");
+    if (!reset) { return []; }
+
+    var found = reset.querySelectorAll("h1,h2,h3,h4");
+    var list = [];
+    for (var i = 0; i < found.length; i++) {
+      var node = found[i];
+      var parent = node.parentNode;
+      var top = true;
+      // 引用 / 列表 / 表格里的标题属于片段，不进目录，也不参与序号对应。
+      while (parent && parent !== reset) {
+        if (/^(BLOCKQUOTE|LI|TD|TH)$/.test(parent.tagName || "")) { top = false; break; }
+        parent = parent.parentNode;
+      }
+      if (top) { list.push(node); }
+    }
+    return list;
+  }
+
+  function headingLabel(node) {
+    var clone = node.cloneNode(true);
+    var marks = clone.querySelectorAll('[class*="vditor-ir__marker"]');
+    for (var i = 0; i < marks.length; i++) {
+      if (marks[i].parentNode) { marks[i].parentNode.removeChild(marks[i]); }
+    }
+    return (clone.textContent || "").replace(/#+$/, "").trim();
+  }
+
+  function scheduleOutline() {
+    if (outlineTimer) { clearTimeout(outlineTimer); }
+    outlineTimer = setTimeout(buildOutline, 400);
+  }
+
+  function buildOutline() {
+    var list = document.getElementById("sfOutlineList");
+    var count = document.getElementById("sfOutlineCount");
+    if (!list) { return; }
+
+    headingCache = headingNodes();
+    list.textContent = "";
+
+    if (count) { count.textContent = String(headingCache.length); }
+
+    if (!headingCache.length) {
+      var empty = document.createElement("div");
+      empty.className = "sf-outline-item sf-outline-empty";
+      empty.textContent = "这篇笔记还没有标题。用 # 起一行就会出现在这里。";
+      list.appendChild(empty);
+      activeHeading = -1;
+      return;
+    }
+
+    for (var k = 0; k < headingCache.length; k++) {
+      (function (node, index) {
+        var level = Number((node.tagName || "H1").slice(1)) || 1;
+        var label = headingLabel(node) || "（空标题）";
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "sf-outline-item sf-outline-l" + (level > 4 ? 4 : level);
+        b.textContent = label;
+        b.title = label;
+        b.addEventListener("click", function () { scrollToHeading(index); });
+        list.appendChild(b);
+      })(headingCache[k], k);
+    }
+
+    activeHeading = -1;
+    syncActiveHeading(true);
+  }
+
+  // 跳转用缓存的节点，序号与目录条目严格同源。
+  function scrollToHeading(index) {
+    var node = headingCache[index];
+    if (!node) { return; }
+    node.scrollIntoView({ behavior: "smooth", block: "start" });
+    activeHeading = index;
+    paintActiveHeading();
+  }
+
+  function paintActiveHeading() {
+    var items = document.querySelectorAll("#sfOutlineList .sf-outline-item");
+    for (var i = 0; i < items.length; i++) {
+      items[i].classList.toggle("sf-outline-active", i === activeHeading);
+    }
+  }
+
+  // 滚动时高亮"当前章节"：最后一个已经越过视口上沿的标题。
+  // 用相对滚动容器的 rect 差值，不依赖 offsetTop（Vditor 的父级带定位，offsetTop 不可靠）。
+  function syncActiveHeading(force) {
+    if (!headingCache.length || !document.body.classList.contains("sf-outline-open")) { return; }
+
+    var el = scroller();
+    var base = el ? el.getBoundingClientRect().top : 0;
+    var current = 0;
+    for (var i = 0; i < headingCache.length; i++) {
+      if (headingCache[i].getBoundingClientRect().top - base <= 90) { current = i; } else { break; }
+    }
+
+    if (current === activeHeading && !force) { return; }
+    activeHeading = current;
+    paintActiveHeading();
+  }
+
+  function hookScroll() {
+    var targets = [document.querySelector(".vditor-ir"), document.querySelector(".vditor-content")];
+    for (var i = 0; i < targets.length; i++) {
+      (function (el) {
+        if (!el || el.__sfScrollHooked) { return; }
+        el.__sfScrollHooked = true;
+        var ticking = false;
+        el.addEventListener("scroll", function () {
+          if (ticking) { return; }
+          ticking = true;
+          requestAnimationFrame(function () {
+            ticking = false;
+            syncActiveHeading(false);
+            updateProgress();
+          });
+        }, { passive: true });
+      })(targets[i]);
+    }
+    updateProgress();
+  }
+
+  // 排查用：把页面侧真实状态回传给宿主（写到 log.txt），比截图上盲猜可靠。
+  // 平时不调用；需要定位问题时，在 DevTools 控制台手动执行 postDebug() 即可。
+  function postDebug() {
+    var list = document.getElementById("sfOutlineList");
+    var host = document.querySelector(".vditor-ir .vditor-reset");
+    var dims = host ? host.querySelectorAll(".sf-dim").length : -1;
+
+    var box = function (sel) {
+      var el = document.querySelector(sel);
+      if (!el) { return "none"; }
+      var r = el.getBoundingClientRect();
+      return Math.round(r.width) + "x" + Math.round(r.height) + "@" + Math.round(r.left) + "," + Math.round(r.top)
+        + " bg=" + getComputedStyle(el).backgroundColor
+        + " sb=" + (el.scrollHeight || 0) + "/" + (el.clientHeight || 0);
+    };
+
+    post("debug", JSON.stringify({
+      body: document.body.className,
+      outlineItems: list ? list.children.length : -1,
+      dimCount: dims,
+      win: window.innerWidth + "x" + window.innerHeight,
+      content: box(".vditor-content"),
+      ir: box(".vditor-ir"),
+      reset: box(".vditor-ir .vditor-reset")
+    }));
+  }
+
+  function toggleFocus() {
+    focusMode = !focusMode;
+    document.body.classList.toggle("sf-focus", focusMode);
+    refreshFocus();
+  }
+
+  // ── 阅读态 / 编辑态 ────────────────────────────────────────────────
+  // 打开文件默认是阅读态：排版结果照旧，但没有工具栏、没有语法标记、不能直接改。
+  // 单击正文进编辑，Esc（或工具栏右侧「完成」）回到阅读。
+  function applyEditable() {
+    var host = document.querySelector(".vditor-ir .vditor-reset");
+    if (host) { host.setAttribute("contenteditable", readingMode ? "false" : "true"); }
+  }
+
+  function enterEdit() {
+    if (!editor || !readingMode) { return; }
+    readingMode = false;
+    document.body.classList.add("sf-editing");
+    applyEditable();
+    var host = document.querySelector(".vditor-ir .vditor-reset");
+    // preventScroll：默认的 focus() 会把光标所在块滚到视口中间，
+    // 用户刚点到某一行准备改字，页面却自己跳一下，手感很怪。
+    if (host) { try { host.focus({ preventScroll: true }); } catch (e) { } }
+    rebuildOutlineSoon();
+    updateProgress();
+    post("uiState", "edit:on");
+  }
+
+  function exitEdit() {
+    if (!editor) { return; }
+    // 退出编辑前把待上报的改动推出去：接下来的自动保存要靠它。
+    flushChange();
+    readingMode = true;
+    document.body.classList.remove("sf-editing");
+    applyEditable();
+    rebuildOutlineSoon();
+    updateReadHint();
+    updateProgress();
+    // 标题栏要据此收起「大纲 / 专注」两个按钮，所以每次都上报。
+    post("uiState", "edit:off");
+  }
+
+  // 两个态里 # 号标记的显隐不同，标题文字宽度会变，目录条目得跟着重算。
+  function rebuildOutlineSoon() {
+    if (!outlineOpen) { return; }
+    setTimeout(buildOutline, 30);
+  }
+
+  function updateReadHint() {
+    var hint = document.getElementById("sfReadHint");
+    if (!hint) { return; }
+    var text = "";
+    try { text = editor ? editor.getValue() : ""; } catch (e) { text = ""; }
+    var show = readingMode && text.trim().length > 0;
+    hint.style.opacity = show ? "1" : "0";
+    if (show) {
+      clearTimeout(updateReadHint._t);
+      updateReadHint._t = setTimeout(function () { hint.style.opacity = "0"; }, 4200);
+    }
+  }
+
+  // ── 查找 ────────────────────────────────────────────────────────────
+  // 用 window.find 定位：不动 DOM，所以不会打乱 Vditor 的节点树和撤销栈；
+  // 代价是拿不到"第 3/12 个"这种序号，改成按当前可见文本统计命中总数。
+  function findBar() { return document.getElementById("sfFind"); }
+
+  function openFind(expandReplace) {
+    var bar = findBar();
+    var input = document.getElementById("sfFindInput");
+    if (!bar || !input || !editor) { return; }
+
+    bar.classList.add("sf-open");
+    bar.classList.toggle("sf-replace", !!expandReplace);
+    // 有选中文字就直接拿来当关键词，这是"选中一个词后按 Ctrl+F"的常见预期。
+    var sel = window.getSelection();
+    var picked = sel ? String(sel.toString()).trim() : "";
+    if (picked.length > 0 && picked.length <= 60 && picked.indexOf("\n") < 0) {
+      input.value = picked;
+    }
+
+    updateFindCount();
+    // 焦点永远先落在查找框：替换行的入口（Ctrl+H/「替换」按钮）打开时查找词往往还没填。
+    input.focus();
+    input.select();
+  }
+
+  function toggleReplaceRow() {
+    var bar = findBar();
+    if (!bar || !editor) { return; }
+    if (!bar.classList.contains("sf-open")) { bar.classList.add("sf-open"); }
+    var expand = !bar.classList.contains("sf-replace");
+    bar.classList.toggle("sf-replace", expand);
+    var target = document.getElementById(expand ? "sfReplaceInput" : "sfFindInput");
+    if (target) { target.focus(); if (expand && target.select) { target.select(); } }
+    updateFindCount();
+  }
+
+  function closeFind() {
+    var bar = findBar();
+    if (bar) { bar.classList.remove("sf-open"); }
+    var host = document.querySelector(".vditor-ir .vditor-reset");
+    if (host && !readingMode) { try { host.focus({ preventScroll: true }); } catch (e) { } }
+  }
+
+  function countOccurrences(query) {
+    if (!query) { return 0; }
+    var host = document.querySelector(".vditor-ir .vditor-reset");
+    // innerText 会跳过 display:none 的语法标记，和读者看到的文字基本一致。
+    var text = host ? (host.innerText || host.textContent || "") : "";
+    var haystack = text.toLowerCase();
+    var needle = query.toLowerCase();
+
+    var hits = 0;
+    var from = 0;
+    while (hits < 1000) {
+      var at = haystack.indexOf(needle, from);
+      if (at < 0) { break; }
+      hits++;
+      from = at + needle.length;
+    }
+    return hits;
+  }
+
+  function updateFindCount() {
+    var input = document.getElementById("sfFindInput");
+    var label = document.getElementById("sfFindCount");
+    if (!input || !label) { return; }
+
+    var query = input.value.trim();
+    if (!query) { label.textContent = "—"; return; }
+
+    var hits = countOccurrences(query);
+    label.textContent = hits ? "共 " + hits + " 处" : "无结果";
+  }
+
+  function findStep(back) {
+    var input = document.getElementById("sfFindInput");
+    if (!input || !input.value.trim() || typeof window.find !== "function") { return; }
+    try {
+      window.find(input.value.trim(), false, !!back, true, false, false, false);
+    } catch (e) {
+      post("error", "查找跳转失败：" + e);
+    }
+  }
+
+  // ── 替换 ────────────────────────────────────────────────────────────
+  // 只在编辑态可替换：阅读态点「替换」会自动进入编辑（正文此时不可改）。
+  // 用 execCommand("insertText") 换掉选中的命中——这是浏览器默认编辑命令，
+  // 撤销栈不受影响；直接改 DOM 才会把 Ctrl+Z 弄坏。
+  function ensureEditableForReplace() {
+    if (readingMode) { enterEdit(); }
+  }
+
+  function replaceSelection(text) {
+    var host = document.querySelector(".vditor-ir .vditor-reset");
+    // insertText 作用于"焦点所在的可编辑区"，先把焦点还给正文，
+    // 否则焦点还留在替换输入框里，替换文字会写进输入框而不是文档。
+    if (host) { try { host.focus({ preventScroll: true }); } catch (e) { } }
+    try {
+      return document.execCommand("insertText", false, text) === true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function replaceOne() {
+    var fi = document.getElementById("sfFindInput");
+    var ri = document.getElementById("sfReplaceInput");
+    if (!fi || !ri || !editor || !fi.value.trim()) { return; }
+    ensureEditableForReplace();
+    // 先定位到下一个命中再换：找不到就什么都不动，避免把光标处误插一段。
+    var found = false;
+    try { found = window.find(fi.value, false, false, true, false, false, false) === true; } catch (e) { }
+    if (found) {
+      replaceSelection(ri.value);
+      queueChange();
+    }
+    updateFindCount();
+  }
+
+  function replaceAll() {
+    var fi = document.getElementById("sfFindInput");
+    var ri = document.getElementById("sfReplaceInput");
+    if (!fi || !ri || !editor || !fi.value.trim()) { return; }
+    ensureEditableForReplace();
+    var query = fi.value.trim();
+    var total = countOccurrences(query);
+    if (!total) { updateFindCount(); return; }
+
+    // 先把插入符挪回正文开头，再关掉 wrapAround 顺序扫一遍：
+    // 否则替换文本恰好包含关键词时（a→aa），wrap 会反复命中刚写进去的字。
+    var host = document.querySelector(".vditor-ir .vditor-reset");
+    var moved = false;
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(host);
+      range.collapse(true);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      moved = true;
+    } catch (e) { moved = false; }
+
+    var done = 0;
+    for (var i = 0; i < total; i++) {
+      var found = false;
+      try {
+        found = window.find(query, false, false, !moved, false, false, false) === true;
+      } catch (e) { }
+      if (!found) { break; }
+      if (!replaceSelection(ri.value)) { break; }
+      done++;
+    }
+
+    // 批量替换跨了多次编辑命令，最后强制 flush 一次，自动保存拿到的是终稿。
+    flushChange(true);
+    updateFindCount();
+  }
+
+  // ── 链接地址提示 / 图片失败提示 ────────────────────────────────────
+  // 两条都只改我们自己的浮层（#sfTip），正文 DOM 一个字节都不动：
+  // IR 模式是从 DOM 反推 Markdown 的，往正文里塞提示节点会把脏数据存回用户的文件。
+  var tipTimer = null;
+
+  function showTip(text, holdMs) {
+    var tip = document.getElementById("sfTip");
+    if (!tip || !text) { return; }
+    tip.textContent = text;
+    tip.classList.add("sf-show");
+    if (tipTimer) { clearTimeout(tipTimer); }
+    if (holdMs) {
+      tipTimer = setTimeout(function () { tip.classList.remove("sf-show"); }, holdMs);
+    }
+  }
+
+  function hideTip() {
+    var tip = document.getElementById("sfTip");
+    if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+    if (tip) { tip.classList.remove("sf-show"); }
+  }
+
+  document.addEventListener("mouseover", function (e) {
+    var anchor = e.target && e.target.closest ? e.target.closest(".vditor-reset a[href]") : null;
+    if (!anchor) { return; }
+    var href = anchor.getAttribute("href") || "";
+    if (href) { showTip(href, 0); }
+  }, true);
+
+  document.addEventListener("mouseout", function (e) {
+    var anchor = e.target && e.target.closest ? e.target.closest(".vditor-reset a[href]") : null;
+    if (anchor) { hideTip(); }
+  }, true);
+
+  // 图片加载失败：相对路径按笔记所在目录解析（宿主拦截后从磁盘喂），
+  // 所以真正会失败的只剩"file:// 绝对路径 / 断网时的远程图 / 文件确实不存在"。
+  document.addEventListener("error", function (e) {
+    var img = e.target;
+    if (!img || img.tagName !== "IMG" || !img.closest || !img.closest(".vditor-reset")) { return; }
+    var src = img.getAttribute("src") || "";
+    img.classList.add("sf-img-fail");
+    if (/^file:/i.test(src)) {
+      showTip("这张图用了 file:// 绝对路径，编辑器不读本地绝对路径；改成相对笔记的路径就能显示。", 6000);
+    } else if (/^https?:/i.test(src)) {
+      showTip("远程图片加载失败（可能断网或链接失效）：" + src, 6000);
+    } else {
+      showTip("图片找不到：" + src + "（相对路径按这篇笔记所在的文件夹解析）", 6000);
+    }
+  }, true);
+
+  // ── 图片灯箱 ────────────────────────────────────────────────────────
+  function openLightbox(src) {
+    var box = document.getElementById("sfLightbox");
+    var img = document.getElementById("sfLightboxImg");
+    if (!box || !img || !src) { return; }
+    img.src = src;
+    box.classList.add("sf-open");
+  }
+
+  function closeLightbox() {
+    var box = document.getElementById("sfLightbox");
+    var img = document.getElementById("sfLightboxImg");
+    if (!box) { return; }
+    box.classList.remove("sf-open");
+    if (img) { img.removeAttribute("src"); }
+  }
+
+  function lightboxOpen() {
+    var box = document.getElementById("sfLightbox");
+    return !!box && box.classList.contains("sf-open");
+  }
+
+  // 专注模式：把光标所在段落的兄弟节点淡出。IR 模式下段落是 .vditor-reset 的直接子元素。
+  function refreshFocus() {
+    if (!focusMode) { return; }
+    var host = document.querySelector(".vditor-ir .vditor-reset") || document.querySelector(".vditor-reset");
+    if (!host) { return; }
+    var sel = window.getSelection();
+    var node = sel && sel.anchorNode ? sel.anchorNode : null;
+    var active = null;
+    while (node && node !== host) {
+      if (node.parentNode === host) { active = node; break; }
+      node = node.parentNode;
+    }
+    var kids = host.children;
+    for (var i = 0; i < kids.length; i++) {
+      kids[i].classList.toggle("sf-dim", kids[i] !== active);
+    }
+  }
+
+  try {
+    editor = new Vditor("host", {
+      mode: MODE,
+      cdn: CDN,
+      value: "",
+      lang: "zh_CN",
+      icon: "material",
+      theme: THEME === "dark" ? "dark" : "classic",
+      height: "100%",
+      cache: { enable: false },
+      counter: { enable: true },
+      toolbar: [
+        "headings", "bold", "italic", "|",
+        "list", "ordered-list", "quote", "|",
+        "code", "undo", "redo"
+      ],
+      preview: {
+        theme: { current: THEME === "dark" ? "dark" : "light" },
+        hljs: { style: THEME === "dark" ? "github-dark" : "github", lineNumber: true }
+      },
+      input: function (value) {
+        // booted 之前的变化来自 setValue（打开文件），不是用户键入，不上报；
+        // C# 侧还会再做一次内容比对，双保险。
+        if (booted) { queueChange(); }
+        // Vditor 会把当前全文递进来，这里直接用，省掉一次 getValue() 序列化。
+        updateEmptyHint(typeof value === "string" ? value : undefined);
+        scheduleOutline();
+        updateProgress();
+      },
+      after: function () {
+        // Vditor 构造时没有内容会带一段自带的示例块（表格 col1/col2/col3）。
+        // 那不属于任何文档，必须在 ready 之前清掉，否则用户第一次打开会看到来路不明的表格。
+        // 此时 booted 仍为 false，所以这次清空不会被当成用户编辑上报。
+        editor.setValue("");
+        booted = true;
+        updateEmptyHint("");
+        buildOutline();
+        hookScroll();
+        // 默认就是阅读态：干净的排版，没有工具栏、没有语法标记。
+        exitEdit();
+        hideBoot();
+        post("ready", "");
+        // ready 之前发出去的消息会被桥丢掉，这里补一次模式，避免标题栏按钮状态对不上。
+        setTimeout(function () { post("uiState", "edit:" + (readingMode ? "off" : "on")); }, 150);
+      }
+    });
+  } catch (e) {
+    hideBoot();
+    post("error", "Vditor 初始化失败：" + (e && e.message ? e.message : e));
+  }
+
+  // 自定义工具栏项会撞上 Vditor 内部的 toolbar 点击派发（真机报 "click is not a function"），
+  // 所以「大纲 / 专注」不再塞进 Vditor 工具栏，改由窗口标题栏按钮通过消息驱动。
+
+  document.addEventListener("selectionchange", refreshFocus);
+
+  // Ctrl+S：Vditor 没有内置保存快捷键，必须宿主接管。
+  // Ctrl+F：WebView2 没有浏览器查找面板，页面自带一条。
+  // F8 / F9：沿用 Typora 的手感（专注 / 大纲），不用去点工具栏。
+  document.addEventListener("keydown", function (e) {
+    var key = (e.key || "").toLowerCase();
+    var inFind = e.target && (e.target.id === "sfFindInput" || e.target.id === "sfReplaceInput");
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "s") {
+      e.preventDefault();
+      // 必须先 flush：否则"打完最后一个字立刻 Ctrl+S"存下的是节流窗口之前的旧文本。
+      flushChange();
+      post("save", "");
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "f") {
+      e.preventDefault();
+      openFind(false);
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "h") {
+      e.preventDefault();
+      openFind(true);
+      return;
+    }
+
+    // F5 / Ctrl+R / Ctrl+P 是浏览器行为：前两个会整页重载（撤销栈清零），
+    // 后一个会在无边框窗口里弹打印对话框。笔记里按到全是意外，一律拦掉。
+    if (e.key === "F5"
+      || ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "r" || key === "p"))) {
+      e.preventDefault();
+      return;
+    }
+
+    if (e.key === "Escape") {
+      if (inFind) { e.preventDefault(); closeFind(); return; }
+      if (lightboxOpen()) { e.preventDefault(); closeLightbox(); return; }
+      if (!readingMode) { e.preventDefault(); exitEdit(); return; }
+      return;
+    }
+
+    if (e.key === "F8") {
+      e.preventDefault();
+      toggleFocus();
+      post("uiState", "focus:" + (focusMode ? "on" : "off"));
+    } else if (e.key === "F9") {
+      e.preventDefault();
+      toggleOutline();
+      post("uiState", "outline:" + (outlineOpen ? "on" : "off"));
+    }
+  }, true);
+
+  // 链接一律交回 C# 判断：绝不能让 WebView2 直接导航，否则一次误点就丢掉整个编辑现场。
+  // 阅读态点图片则开灯箱——想放大看，不是想改。
+  document.addEventListener("click", function (e) {
+    var anchor = e.target && e.target.closest ? e.target.closest("a") : null;
+    if (anchor) {
+      e.preventDefault();
+      e.stopPropagation();
+      post("openLink", anchor.getAttribute("href") || "");
+      return;
+    }
+
+    // Vditor 在代码块右上角自带一枚复制按钮（.vditor-copy），onclick 里自己
+    // select + execCommand('copy')。这里只能"放行"，绝不能 stopPropagation——
+    // 捕获阶段调用会把事件拦在半路，target 上的内联 onclick 根本收不到。
+    // 它自己的 onclick 会 stopPropagation，恰好挡住下面那个"进编辑态"的冒泡监听。
+    if (e.target && e.target.closest && e.target.closest(".vditor-copy")) {
+      return;
+    }
+
+    if (!readingMode) { return; }
+
+    var node = e.target;
+    while (node && node !== document.body && node.tagName !== "IMG") { node = node.parentNode; }
+    if (node && node.tagName === "IMG") {
+      e.preventDefault();
+      e.stopPropagation();
+      openLightbox(node.src);
+    }
+  }, true);
+
+  // 阅读态：点正文任意位置进入编辑。已经有选区时不动，避免打断"选一段复制"。
+  document.addEventListener("click", function (e) {
+    if (!readingMode) { return; }
+    var content = document.querySelector(".vditor-content");
+    if (!content || !content.contains(e.target)) { return; }
+    var sel = window.getSelection();
+    if (sel && String(sel.toString()).length > 0) { return; }
+    enterEdit();
+  });
+
+  // ── 查找栏 / 灯箱 / 完成按钮的事件绑定 ──────────────────────────────
+  (function () {
+    var input = document.getElementById("sfFindInput");
+    if (input) {
+      input.addEventListener("input", updateFindCount);
+      input.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          updateFindCount();
+          findStep(e.shiftKey);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          closeFind();
+        }
+      });
+    }
+
+    var prev = document.getElementById("sfFindPrev");
+    if (prev) { prev.addEventListener("click", function () { findStep(true); }); }
+
+    var next = document.getElementById("sfFindNext");
+    if (next) { next.addEventListener("click", function () { findStep(false); }); }
+
+    var close = document.getElementById("sfFindClose");
+    if (close) { close.addEventListener("click", closeFind); }
+
+    var swap = document.getElementById("sfFindSwap");
+    if (swap) { swap.addEventListener("click", toggleReplaceRow); }
+
+    var repOne = document.getElementById("sfReplaceOne");
+    if (repOne) { repOne.addEventListener("click", replaceOne); }
+
+    var repAll = document.getElementById("sfReplaceAll");
+    if (repAll) { repAll.addEventListener("click", replaceAll); }
+
+    var findInput = document.getElementById("sfFindInput");
+    if (findInput) {
+      findInput.addEventListener("keydown", function (e) {
+        // Tab 直接跳到替换输入框：中间隔着一排按钮，默认 Tab 要按四五下。
+        if (e.key === "Tab") {
+          e.preventDefault();
+          var ri = document.getElementById("sfReplaceInput");
+          if (ri) { ri.focus(); ri.select(); }
+        }
+      });
+    }
+
+    var repInput = document.getElementById("sfReplaceInput");
+    if (repInput) {
+      repInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          replaceOne();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          closeFind();
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          var fi = document.getElementById("sfFindInput");
+          if (fi) { fi.focus(); fi.select(); }
+        }
+      });
+    }
+
+    var lightbox = document.getElementById("sfLightbox");
+    if (lightbox) { lightbox.addEventListener("click", closeLightbox); }
+
+    var done = document.getElementById("sfDone");
+    if (done) {
+      done.addEventListener("click", function () {
+        // 按钮本身不抢焦点，否则退出编辑后焦点留在按钮上，下一次按键就绕过了编辑器。
+        if (done.blur) { done.blur(); }
+        exitEdit();
+      });
+    }
+  })();
+
+  // 窗口失焦（切到别的程序、点标题栏按钮）时把没上报的改动推出去，
+  // 免得最小化/关窗那一下丢掉最后几个字。
+  window.addEventListener("blur", flushChange);
+  window.addEventListener("resize", updateProgress);
+
+  window.chrome.webview.addEventListener("message", function (e) {
+    var msg = null;
+    try { msg = JSON.parse(e.data); } catch (err) { post("error", "宿主消息无法解析"); return; }
+    if (!msg || !msg.type) { return; }
+
+    if (msg.type === "setMarkdown") {
+      var text = msg.payload || "";
+      // 换文档：上一份文档还没上报的改动必须丢掉，否则会把旧内容盖到新文档上。
+      if (changeTimer) { clearTimeout(changeTimer); changeTimer = null; }
+      changePending = false;
+      booted = false;
+      editor.setValue(text);
+
+      // setValue 之后的 input 回调是异步的，这里用 setTimeout 把 booted 拉回 true，
+      // 让紧随其后的第一次真实键入仍能被上报。
+      setTimeout(function () {
+        booted = true;
+        updateEmptyHint(text);
+        buildOutline();
+        if (text.trim().length === 0) {
+          // 空白文档直接进编辑态：否则首屏写着"直接打字即可排版"，实际一个字也敲不进去。
+          if (readingMode) { enterEdit(); }
+        } else if (!readingMode) {
+          // 换了文件就回到阅读态：先看懂内容，再决定要不要改。
+          exitEdit();
+        }
+        applyEditable();
+        updateReadHint();
+        // 换文档后视口回到顶部，进度条也要跟着归零。
+        var el = scroller();
+        if (el) { el.scrollTop = 0; }
+        updateProgress();
+      }, 0);
+    } else if (msg.type === "getText") {
+      // 宿主保存前要一次"此刻的全文"，这里连节流窗口里的改动一起推出去。
+      flushChange();
+      post("text", editor ? editor.getValue() : "");
+    } else if (msg.type === "setTheme") {
+      setTheme(msg.payload === "dark" ? "dark" : "light");
+    } else if (msg.type === "openFind") {
+      // 焦点不在 WebView 里时 Ctrl+F / Ctrl+H 由宿主的 KeyboardAccelerator 接住，
+      // 转成消息下发；焦点在页面里时页面自己的 keydown 先处理，两条路不会同时走。
+      openFind(msg.payload === "replace");
+    } else if (msg.type === "setOutline") {
+      outlineOpen = msg.payload !== "off";
+      document.body.classList.toggle("sf-outline-open", outlineOpen);
+      if (outlineOpen) { buildOutline(); }
+    } else if (msg.type === "setFocus") {
+      focusMode = msg.payload !== "off";
+      document.body.classList.toggle("sf-focus", focusMode);
+      refreshFocus();
+    } else if (msg.type === "ping") {
+      post("pong", editor ? editor.getValue() : "");
+    }
+  });
+
+  window.addEventListener("error", function (e) {
+    post("error", (e && e.message) || "页面脚本异常");
+  });
+})();
+</script>
+</body>
+</html>

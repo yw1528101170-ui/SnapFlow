@@ -29,11 +29,22 @@
     <NeutralLanguage>zh-CN</NeutralLanguage>
     <!-- 版本唯一来源：-p:Version 可覆盖。不要添加 AssemblyVersion/FileVersion，
          显式设置会优先于 -p:Version，导致升版时 Win32 文件版本不更新 -->
-    <Version>1.2.0</Version>
+    <Version>1.2.2</Version>
     <ApplicationIcon>Assets\App.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="Assets\App.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Markdown 编辑器静态资源（Vditor 4.0.1，MIT）。必须原样随 exe 分发并保留
+         Assets/vditor/dist 这一层目录：Vditor 内部按 ${cdn}/dist/js/... 拼按需资源路径，
+         少了 dist 就会 404，表现为"编辑器能打开但样式和代码高亮全丢"。 -->
+    <Content Include="Assets\vditor\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- 编辑器宿主页：WebView2 只能把目录映射成虚拟域名，页面必须是真实文件，
+         不能走 NavigateToString（那样页面 origin 为空，Vditor 按需 fetch 会被同源策略拦）。 -->
+    <Content Include="Assets\vditor-host\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <!-- 浏览器扩展随程序分发：BrowserIntegration.FindExtensionFolder 在 exe 目录起向上找
@@ -57,7 +68,15 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.3.9" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.3.12" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.5.1" />
+    <!-- 显式钉住 WinUI 2.3.9 的传递依赖 InteractiveExperiences：
+         它声明的是 >= 2.1.8，而 2.1.8 从未发布，NuGet 会静默解析到 2.1.9 并报 NU1603。
+         写死 2.1.9 让"实际用的是哪个版本"在 csproj 里一眼可见，也消掉这条警告。 -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="2.1.9" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
+    <!-- WinUI 的 WebView2 控件依赖此包（WindowsAppSDK 已作为传递依赖引入同名版本）。
+         显式写死是为了锁版本：将来升级 WindowsAppSDK 时不会被顺手改掉。
+         离线缓存 .nupkg-cache 中已有 1.0.3719.77，构建不需要联网。 -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <!-- 显式覆盖 Microsoft.Data.Sqlite 传递依赖的 SQLitePCLRaw 2.1.11：
          该版本有已知高危安全公告 GHSA-2m69-gcr7-jv3q，2.1.14 为修复版 -->

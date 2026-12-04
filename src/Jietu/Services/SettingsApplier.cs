@@ -56,7 +56,7 @@ internal sealed class SettingsApplier
 
     public string? TryApply(AppSettings next)
     {
-        if (!TryParseAll(next, out var shot, out var history, out var vault, out var error))
+        if (!TryParseAll(next, out var shot, out var history, out var vault, out var markdown, out var error))
         {
             return error;
         }
@@ -82,7 +82,7 @@ internal sealed class SettingsApplier
             }
         }
 
-        error = Register(shot, history, vault);
+        error = Register(shot, history, vault, markdown);
         if (error != null)
         {
             RegisterCurrent();
@@ -117,18 +117,21 @@ internal sealed class SettingsApplier
 
     public string? RegisterCurrent()
     {
-        if (!TryParseAll(_current, out var shot, out var history, out var vault, out var error))
+        if (!TryParseAll(_current, out var shot, out var history, out var vault, out var markdown, out var error))
         {
             return error;
         }
 
-        return Register(shot, history, vault);
+        return Register(shot, history, vault, markdown);
     }
 
-    private string? Register(HotkeyGesture shot, HotkeyGesture history, HotkeyGesture vault)
+    private string? Register(HotkeyGesture shot, HotkeyGesture history, HotkeyGesture vault, HotkeyGesture markdown)
     {
         UnregisterHotkeys();
-        var items = new (int Id, HotkeyGesture Gesture)[] { (1, shot), (2, history), (3, vault) };
+        var items = new (int Id, HotkeyGesture Gesture)[]
+        {
+            (1, shot), (2, history), (3, vault), (4, markdown),
+        };
         var failed = new List<string>();
         foreach (var item in items)
         {
@@ -144,8 +147,8 @@ internal sealed class SettingsApplier
 
     public void UnregisterHotkeys()
     {
-        // Register 只注册 1（截屏）、2（历史）和 3（密码库），反注册范围保持一致即可
-        for (var id = 1; id <= 3; id++)
+        // Register 只注册 1（截屏）、2（历史）、3（密码库）和 4（Markdown 笔记），反注册范围保持一致即可
+        for (var id = 1; id <= 4; id++)
         {
             NativeMethods.UnregisterHotKey(_hotkeyWindow, id);
         }
@@ -156,13 +159,15 @@ internal sealed class SettingsApplier
         out HotkeyGesture shot,
         out HotkeyGesture history,
         out HotkeyGesture vault,
+        out HotkeyGesture markdown,
         out string? error)
     {
-        shot = history = vault = default;
+        shot = history = vault = markdown = default;
         if (!HotkeyGesture.TryParse(settings.RegionHotkey, out shot, out error)) return false;
         if (!HotkeyGesture.TryParse(settings.HistoryHotkey, out history, out error)) return false;
         if (!HotkeyGesture.TryParse(settings.VaultHotkey, out vault, out error)) return false;
-        error = HotkeyGesture.DuplicateMessage([shot, history, vault]);
+        if (!HotkeyGesture.TryParse(settings.MarkdownHotkey, out markdown, out error)) return false;
+        error = HotkeyGesture.DuplicateMessage([shot, history, vault, markdown]);
         return error == null;
     }
 
