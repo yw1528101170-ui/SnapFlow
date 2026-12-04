@@ -29,8 +29,10 @@ public sealed partial class MarkdownWindow : Window
     private DispatcherQueueTimer? _draftTimer;
     private DispatcherQueueTimer? _metaTimer;
     private DispatcherQueueTimer? _suspendTimer;
+    private DispatcherQueueTimer? _boundsTimer;
     private bool _open;
     private bool _allowClose;
+    private bool _applyingBounds;
     private string _lastLoadedText = string.Empty;
     private string? _suggestedFileName;
 
@@ -41,6 +43,8 @@ public sealed partial class MarkdownWindow : Window
     private string? _pendingText;
     private bool _autoSaveSuspended;
     private bool _restoreLastDone;
+    private bool _isReadOnlyDocument;
+    private bool _checkingExternal;
 
     public MarkdownWindow(AppHost host)
     {
@@ -49,6 +53,8 @@ public sealed partial class MarkdownWindow : Window
         WindowChrome.Apply(this, TitleBar, Root);
         AppWindow.Title = "Markdown 笔记";
         AppWindow.Closing += OnClosing;
+        AppWindow.Changed += OnAppWindowChanged;
+        Activated += OnWindowActivated;
         EditorView.Loaded += OnEditorLoaded;
         Root.ActualThemeChanged += (_, _) => _bridge?.SetTheme(IsDark);
         UpdateChrome();
@@ -69,7 +75,29 @@ public sealed partial class MarkdownWindow : Window
             _open = true;
             AppWindow.IsShownInSwitchers = true;
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            AppWindow.MoveAndResize(ScreenUtil.PlaceNearCursor(hwnd, 1100, 760));
+            _applyingBounds = true;
+            try
+            {
+                if (AppWindow.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Maximized)
+                {
+                    p.Restore();
+                }
+
+                AppWindow.MoveAndResize(ScreenUtil.CenterOnCursorMonitor(
+                    hwnd,
+                    _host.Settings.MarkdownWindowWidth,
+                    _host.Settings.MarkdownWindowHeight));
+
+                if (_host.Settings.MarkdownWindowMaximized && AppWindow.Presenter is OverlappedPresenter maxPresenter)
+                {
+                    maxPresenter.Maximize();
+                }
+            }
+            finally
+            {
+                _applyingBounds = false;
+            }
+
             Activate();
         }
         else
@@ -96,56 +124,6 @@ public sealed partial class MarkdownWindow : Window
         }
     }
 
-    /// <summary>以新建草稿形式载入一段指定内容（如 AI 视觉结果一键转为笔记）。</summary>
-    public void PresentDraft(string content, string? suggestedTitle = null)
-    {
-        _suspendTimer?.Stop();
-        _bridge?.ResumeIfSuspended();
-
-        if (!_open)
-        {
-            _open = true;
-            AppWindow.IsShownInSwitchers = true;
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            AppWindow.MoveAndResize(ScreenUtil.PlaceNearCursor(hwnd, 1100, 760));
-            Activate();
-        }
-        else
-        {
-            Activate();
-        }
-
-        _ = LoadDraftContentAsync(content, suggestedTitle);
-    }
-
-    private async Task LoadDraftContentAsync(string content, string? suggestedTitle)
-    {
-        if (!await ProtectDirtyAsync())
-        {
-            return;
-        }
-
-        _autoSave?.Stop();
-        _session.Reset();
-        _session.MarkEdited(content);
-        _suggestedFileName = suggestedTitle;
-        _lastLoadedText = string.Empty;
-        _pendingText = content;
-        _autoSaveSuspended = false;
-        _restoreLastDone = true;
-        SyncDocumentFolder(null);
-
-        if (_bridge?.IsReady == true)
-        {
-            _bridge.SetMarkdown(content);
-            _pendingText = null;
-        }
-
-        UpdateChrome();
-        UpdateStatus("未保存");
-        FocusEditor();
-    }
-
     public void Dismiss()
     {
         if (!_open)
@@ -153,6 +131,7 @@ public sealed partial class MarkdownWindow : Window
             return;
         }
 
+        SaveWindowBoundsNow();
         _open = false;
         AppWindow.Hide();
         AppWindow.IsShownInSwitchers = false;
@@ -160,7 +139,67 @@ public sealed partial class MarkdownWindow : Window
     }
 
     /// <summary>退出清理专用：放行真正的关闭，避免 Shutdown 被 Closing 的取消卡住。</summary>
-    public void AllowClose() => _allowClose = true;
+    public void AllowClose()
+    {
+        SaveWindowBoundsNow();
+        _allowClose = true;
+    }
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_applyingBounds || !_open || (!args.DidSizeChange && !args.DidPresenterChange))
+        {
+            return;
+        }
+
+        if (_boundsTimer is null)
+        {
+            var timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(400);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                SaveWindowBoundsNow();
+            };
+            _boundsTimer = timer;
+        }
+
+        _boundsTimer.Stop();
+        _boundsTimer.Start();
+    }
+
+    private void SaveWindowBoundsNow()
+    {
+        if (!_open)
+        {
+            return;
+        }
+
+        _boundsTimer?.Stop();
+        var presenter = AppWindow.Presenter as OverlappedPresenter;
+        if (presenter?.State == OverlappedPresenterState.Minimized)
+        {
+            return;
+        }
+
+        var maximized = presenter?.State == OverlappedPresenterState.Maximized;
+        if (maximized)
+        {
+            _host.SaveMarkdownWindowBounds(null, null, maximized: true);
+            return;
+        }
+
+        var size = AppWindow.Size;
+        if (size.Width <= 0 || size.Height <= 0)
+        {
+            return;
+        }
+
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var (dipWidth, dipHeight) = ScreenUtil.ToDipSize(hwnd, size.Width, size.Height);
+        _host.SaveMarkdownWindowBounds(dipWidth, dipHeight, maximized: false);
+    }
 
     // ── 编辑器的启动、休眠与降级 ─────────────────────────────────────────
 
@@ -186,6 +225,7 @@ public sealed partial class MarkdownWindow : Window
         bridge.PageError += OnEditorPageError;
         bridge.UiStateChanged += OnEditorUiState;
         bridge.ImagePasteRequested += OnImagePasteRequested;
+        bridge.ReloadExternalRequested += () => _ = ReloadCurrentFileAsync(preserveScroll: true);
         bridge.SetDocumentFolder(_documentFolder);
 
         StartDraftTimer();
@@ -265,12 +305,17 @@ public sealed partial class MarkdownWindow : Window
         _lastLoadedText = content;
 
         _bridge?.SetTheme(IsDark);
-        _bridge?.SetMarkdown(content);
+        _bridge?.SetReaderPrefs(_host.Settings.MarkdownFontSize, _host.Settings.MarkdownMeasure);
+        _bridge?.SetMarkdown(content, readOnly: _isReadOnlyDocument);
 
+        FindButton.Visibility = Visibility.Visible;
+        PrefsButton.Visibility = Visibility.Visible;
+        OutlineToggle.Visibility = Visibility.Visible;
+        SyncModeToggleVisibility();
         _bridge?.Post("setOutline", OutlineToggle.IsChecked == true ? "on" : "off");
         _bridge?.Post("setFocus", FocusToggle.IsChecked == true ? "on" : "off");
 
-        UpdateStatus(content.Length == 0 ? "就绪" : (_session.IsDirty ? "未保存" : "已打开"));
+        UpdateStatus(_isReadOnlyDocument ? "只读预览" : (content.Length == 0 ? "就绪" : (_session.IsDirty ? "未保存" : "已打开")));
         UpdateChrome();
         FocusEditor();
     }
@@ -294,6 +339,81 @@ public sealed partial class MarkdownWindow : Window
             Log.Error(ex);
             _host.Toast.Show("插入图片失败：" + ex.Message);
         }
+    }
+
+    private bool _syncingModeToggle;
+
+    private void SyncModeToggleVisibility()
+    {
+        if (_bridge?.IsReady != true)
+        {
+            return;
+        }
+
+        ModeToggle.Visibility = _isReadOnlyDocument ? Visibility.Collapsed : Visibility.Visible;
+        SaveButton.Visibility = _isReadOnlyDocument ? Visibility.Collapsed : Visibility.Visible;
+        if (_isReadOnlyDocument)
+        {
+            FocusToggle.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnFindClick(object sender, RoutedEventArgs e)
+    {
+        _bridge?.Post("openFind", "find");
+        FocusEditor();
+    }
+
+    private void OnPrefsFlyoutOpening(object sender, object e)
+    {
+        var fontSize = _host.Settings.MarkdownFontSize;
+        var measure = _host.Settings.MarkdownMeasure;
+        FontSmallItem.Text = (fontSize == 14 ? "✓ " : "   ") + "字号：紧凑 (14px)";
+        FontDefaultItem.Text = (fontSize == 16 ? "✓ " : "   ") + "字号：标准 (16px)";
+        FontLargeItem.Text = (fontSize == 18 ? "✓ " : "   ") + "字号：舒适 (18px)";
+        FontXLargeItem.Text = (fontSize == 20 ? "✓ " : "   ") + "字号：大字 (20px)";
+        MeasureStandardItem.Text = (measure != "wide" ? "✓ " : "   ") + "版宽：标准阅读 (820px)";
+        MeasureWideItem.Text = (measure == "wide" ? "✓ " : "   ") + "版宽：宽屏视野 (1080px)";
+    }
+
+    private void OnFontSizePickClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: string tag } && int.TryParse(tag, out var size))
+        {
+            _host.SaveMarkdownReaderPrefs(size, _host.Settings.MarkdownMeasure);
+            _bridge?.SetReaderPrefs(_host.Settings.MarkdownFontSize, _host.Settings.MarkdownMeasure);
+        }
+    }
+
+    private void OnMeasurePickClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: string measure })
+        {
+            _host.SaveMarkdownReaderPrefs(_host.Settings.MarkdownFontSize, measure);
+            _bridge?.SetReaderPrefs(_host.Settings.MarkdownFontSize, _host.Settings.MarkdownMeasure);
+        }
+    }
+
+    private void OnModeToggleChanged(object sender, RoutedEventArgs e)
+    {
+        if (_syncingModeToggle)
+        {
+            return;
+        }
+
+        if (_isReadOnlyDocument)
+        {
+            _syncingModeToggle = true;
+            ModeToggle.IsChecked = false;
+            _syncingModeToggle = false;
+            return;
+        }
+
+        var editing = ModeToggle.IsChecked == true;
+        ModeLabel.Text = editing ? "编辑中" : "编辑";
+        FocusToggle.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        _bridge?.Post("setEditing", editing ? "on" : "off");
+        FocusEditor();
     }
 
     private void OnOutlineChanged(object sender, RoutedEventArgs e)
@@ -325,9 +445,16 @@ public sealed partial class MarkdownWindow : Window
         else if (state.StartsWith("edit:", StringComparison.Ordinal))
         {
             var editing = on;
-            var vis = editing ? Visibility.Visible : Visibility.Collapsed;
-            OutlineToggle.Visibility = vis;
-            FocusToggle.Visibility = vis;
+            _syncingModeToggle = true;
+            ModeToggle.IsChecked = editing;
+            ModeLabel.Text = editing ? "编辑中" : "编辑";
+            _syncingModeToggle = false;
+            FocusToggle.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else if (state.StartsWith("fontSize:", StringComparison.Ordinal)
+                 && int.TryParse(state.AsSpan("fontSize:".Length), out var fontSize))
+        {
+            _host.SaveMarkdownReaderPrefs(fontSize, _host.Settings.MarkdownMeasure);
         }
     }
 
@@ -479,6 +606,18 @@ public sealed partial class MarkdownWindow : Window
         _bridge?.Post("openFind", "replace");
     }
 
+    private void OnEditShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (_isReadOnlyDocument)
+        {
+            return;
+        }
+
+        var next = ModeToggle.IsChecked != true;
+        ModeToggle.IsChecked = next;
+    }
+
     private void FocusEditor()
     {
         DispatcherQueue.TryEnqueue(() =>
@@ -498,12 +637,14 @@ public sealed partial class MarkdownWindow : Window
     {
         _autoSave?.Stop();
         _session.Reset();
+        _isReadOnlyDocument = false;
         _suggestedFileName = null;
         _pendingText = string.Empty;
         _lastLoadedText = string.Empty;
         _autoSaveSuspended = false;
         _restoreLastDone = true;
         SyncDocumentFolder(null);
+        SyncModeToggleVisibility();
         _bridge?.SetMarkdown(string.Empty);
         UpdateChrome();
         UpdateStatus("新建笔记");
@@ -565,7 +706,9 @@ public sealed partial class MarkdownWindow : Window
             }
         }
 
-        MetaText.Text = $"{chars:N0} 字 · {EncodingLabel(_session.Encoding)}";
+        var minutes = chars > 0 ? Math.Max(1, (int)Math.Ceiling(chars / 350.0)) : 0;
+        var readTime = minutes > 0 ? $" · 约 {minutes} 分钟" : string.Empty;
+        MetaText.Text = $"{chars:N0} 字{readTime} · {EncodingLabel(_session.Encoding)}";
     }
 
     private void ScheduleMeta()

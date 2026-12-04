@@ -34,16 +34,27 @@ public static class Totp
         BinaryPrimitives.WriteInt64BigEndian(counter, unixSeconds / period);
 
         HMAC hmac = key.Length >= 64 ? new HMACSHA512(key) : key.Length >= 32 ? new HMACSHA256(key) : new HMACSHA1(key);
-        using (hmac)
+        byte[]? hash = null;
+        try
         {
-            var hash = hmac.ComputeHash(counter.ToArray());
-            // 动态截断（RFC 4226 §5.3）。
-            var offset = hash[^1] & 0x0F;
-            var binary = ((hash[offset] & 0x7F) << 24)
-                         | ((hash[offset + 1] & 0xFF) << 16)
-                         | ((hash[offset + 2] & 0xFF) << 8)
-                         | (hash[offset + 3] & 0xFF);
-            return (binary % (int)Math.Pow(10, digits)).ToString(new string('0', digits));
+            using (hmac)
+            {
+                hash = hmac.ComputeHash(counter.ToArray());
+                // 动态截断（RFC 4226 §5.3）。
+                var offset = hash[^1] & 0x0F;
+                var binary = ((hash[offset] & 0x7F) << 24)
+                             | ((hash[offset + 1] & 0xFF) << 16)
+                             | ((hash[offset + 2] & 0xFF) << 8)
+                             | (hash[offset + 3] & 0xFF);
+                return (binary % (int)Math.Pow(10, digits)).ToString(new string('0', digits));
+            }
+        }
+        finally
+        {
+            if (hash != null)
+            {
+                CryptographicOperations.ZeroMemory(hash);
+            }
         }
     }
 

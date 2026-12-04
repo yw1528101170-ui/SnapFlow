@@ -16,12 +16,28 @@ public sealed partial class VaultSession
     /// <summary>启用快速解锁：创建/复用 Hello 凭据并把"库密钥副本"用 Hello 派生密钥包裹后落盘。</summary>
     public async Task<bool> EnableHelloAsync()
     {
-        if (_key == null)
+        VaultKey clonedKey;
+        await _keyGate.WaitAsync().ConfigureAwait(true);
+        try
         {
-            throw new InvalidOperationException("库未解锁。");
+            if (_key == null)
+            {
+                throw new InvalidOperationException("库未解锁。");
+            }
+
+            clonedKey = _key.Clone();
+        }
+        finally
+        {
+            _keyGate.Release();
         }
 
-        var wrapped = await HelloUnlock.WrapKeyAsync(_key);
+        byte[]? wrapped;
+        using (clonedKey)
+        {
+            wrapped = await HelloUnlock.WrapKeyAsync(clonedKey).ConfigureAwait(true);
+        }
+
         if (wrapped == null)
         {
             return false;

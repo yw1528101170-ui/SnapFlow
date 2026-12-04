@@ -58,8 +58,9 @@ public sealed class HardwareMonitorService : IDisposable
     private NetworkInterface[] _netInterfaces = [];
     private DateTime _netInterfacesTime = DateTime.MinValue;
 
-    private bool _disposed;
-    private bool _enabled = false;
+    private readonly object _sampleGate = new();
+    private volatile bool _disposed;
+    private volatile bool _enabled = false;
     private bool _useNvml;
     private bool _initialized;
     private readonly int _intervalMs;
@@ -126,11 +127,20 @@ public sealed class HardwareMonitorService : IDisposable
             _enabled = value;
             if (value)
             {
-                EnsureInitialized();
-                // 重新启用时重置差值基线，避免把停机期间的时间算进使用率。
-                SnapshotCpu();
-                SnapshotNet();
-                _servicePdh?.Collect();
+                lock (_sampleGate)
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    EnsureInitialized();
+                    // 重新启用时重置差值基线，避免把停机期间的时间算进使用率。
+                    SnapshotCpu();
+                    SnapshotNet();
+                    _servicePdh?.Collect();
+                }
+
                 // 自排程模式：只触发一次，由 OnTick 末尾续约（见 OnTick 注释）。
                 _timer.Change(100, Timeout.Infinite);
             }
@@ -174,53 +184,64 @@ public sealed class HardwareMonitorService : IDisposable
 
     public HardwareMetrics Sample()
     {
-        // 一次 Collect 同时刷新 CPU 频率与网卡速率计数器
-        _servicePdh?.Collect();
-
-        // 1. CPU
-        float cpuUsage = SampleCpuUsage();
-        float cpuGhz = SampleCpuFrequency();
-
-        // 2. RAM
-        var (ramUsage, ramUsed, ramTotal) = SampleRam();
-
-        // 3. 网络
-        var (downSpeed, upSpeed) = SampleNetSpeed();
-
-        // 4. GPU (优先 NVML；若不可用则一次性切换到 DXGI+PDH，之后不再反复判断)
-        // NVML 与 DXGI+PDH 都不可用时给显式的「不可用」快照：温度 -1 表示无数据，名称不能为 null。
-        var gpu = _useNvml
-            ? _nvml.Sample()
-            : new NvmlAdapter.GpuSnapshot(0f, -1f, 0UL, 0UL, "GPU");
-        if (!_useNvml && _dxgiPdh.IsAvailable)
+        lock (_sampleGate)
         {
-            var fallback = _dxgiPdh.Sample();
-            gpu = new NvmlAdapter.GpuSnapshot(
-                fallback.UsagePercent,
-                -1f,
-                fallback.MemoryUsedBytes,
-                fallback.MemoryTotalBytes,
-                fallback.Name);
+            if (_disposed)
+            {
+                return new HardwareMetrics(
+                    0f, -1f, 0UL, 0UL, "GPU",
+                    0f, 0f, 0f, 0UL, 0UL, 0, 0,
+                    0f, false, _frameRate.RefreshHz);
+            }
+
+            // 一次 Collect 同时刷新 CPU 频率与网卡速率计数器
+            _servicePdh?.Collect();
+
+            // 1. CPU
+            float cpuUsage = SampleCpuUsage();
+            float cpuGhz = SampleCpuFrequency();
+
+            // 2. RAM
+            var (ramUsage, ramUsed, ramTotal) = SampleRam();
+
+            // 3. 网络
+            var (downSpeed, upSpeed) = SampleNetSpeed();
+
+            // 4. GPU (优先 NVML；若不可用则一次性切换到 DXGI+PDH，之后不再反复判断)
+            // NVML 与 DXGI+PDH 都不可用时给显式的「不可用」快照：温度 -1 表示无数据，名称不能为 null。
+            var gpu = _useNvml
+                ? _nvml.Sample()
+                : new NvmlAdapter.GpuSnapshot(0f, -1f, 0UL, 0UL, "GPU");
+            if (!_useNvml && _dxgiPdh.IsAvailable)
+            {
+                var fallback = _dxgiPdh.Sample();
+                gpu = new NvmlAdapter.GpuSnapshot(
+                    fallback.UsagePercent,
+                    -1f,
+                    fallback.MemoryUsedBytes,
+                    fallback.MemoryTotalBytes,
+                    fallback.Name);
+            }
+
+            float frameRate = _frameRate.Sample();
+
+            return new HardwareMetrics(
+                GpuUsagePercent: gpu.UsagePercent,
+                GpuTemperature: gpu.Temperature,
+                GpuMemoryUsedBytes: gpu.MemoryUsedBytes,
+                GpuMemoryTotalBytes: gpu.MemoryTotalBytes,
+                GpuName: gpu.Name,
+                CpuUsagePercent: cpuUsage,
+                CpuFrequencyGhz: cpuGhz,
+                RamUsagePercent: ramUsage,
+                RamUsedBytes: ramUsed,
+                RamTotalBytes: ramTotal,
+                NetDownloadSpeedBytesPerSec: downSpeed,
+                NetUploadSpeedBytesPerSec: upSpeed,
+                FrameRate: frameRate,
+                FrameRateMeasured: _frameRate.IsMeasured,
+                RefreshRateHz: _frameRate.RefreshHz);
         }
-
-        float frameRate = _frameRate.Sample();
-
-        return new HardwareMetrics(
-            GpuUsagePercent: gpu.UsagePercent,
-            GpuTemperature: gpu.Temperature,
-            GpuMemoryUsedBytes: gpu.MemoryUsedBytes,
-            GpuMemoryTotalBytes: gpu.MemoryTotalBytes,
-            GpuName: gpu.Name,
-            CpuUsagePercent: cpuUsage,
-            CpuFrequencyGhz: cpuGhz,
-            RamUsagePercent: ramUsage,
-            RamUsedBytes: ramUsed,
-            RamTotalBytes: ramTotal,
-            NetDownloadSpeedBytesPerSec: downSpeed,
-            NetUploadSpeedBytesPerSec: upSpeed,
-            FrameRate: frameRate,
-            FrameRateMeasured: _frameRate.IsMeasured,
-            RefreshRateHz: _frameRate.RefreshHz);
     }
 
     #region CPU 采样
@@ -530,10 +551,13 @@ public sealed class HardwareMonitorService : IDisposable
             Log.Info("HardwareMonitor 退出等待在飞采样回调超时");
         }
 
-        _nvml.Dispose();
-        _dxgiPdh.Dispose();
-        _servicePdh?.Dispose();
-        _netRecvBuffer.Dispose();
-        _netSentBuffer.Dispose();
+        lock (_sampleGate)
+        {
+            _nvml.Dispose();
+            _dxgiPdh.Dispose();
+            _servicePdh?.Dispose();
+            _netRecvBuffer.Dispose();
+            _netSentBuffer.Dispose();
+        }
     }
 }

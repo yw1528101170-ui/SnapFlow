@@ -5,7 +5,7 @@ namespace Jietu;
 
 internal readonly record struct CapturedClip(string Kind, string? Text, byte[]? Png, string Hash, byte[]? Html = null, byte[]? Rtf = null);
 
-internal sealed class ClipboardService
+internal sealed class ClipboardService : IDisposable
 {
     // 入库文本上限 64KB：历史列表预览只取 2000 字符，1MB 全文没有任何消费方，
     // 却会被 trigram FTS 触发器灌出 2~3 倍的索引体积。纯应用层截断，主表/触发器
@@ -22,18 +22,19 @@ internal sealed class ClipboardService
     // 「请勿收录」标记（密码管理器等工具写入剪贴板时附带的隐私契约）。此前只按前台进程
     // 名单过滤：名单外的管理器、以及复制后立刻切换窗口的时序绕过，都会把一次性密码明文
     // 写进历史库并被全文索引。标记附着在剪贴板数据本身上，不随窗口切换失效。
-    private static uint _excludeMonitorFormat;
-    private static uint _includeHistoryFormat;
-    private static uint _viewerIgnoreFormat;
-    private uint _pngFormat;
-    private uint _htmlFormat;
-    private uint _rtfFormat;
+    private static readonly Lazy<uint> ExcludeMonitorFormat = new(() => NativeMethods.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing"));
+    private static readonly Lazy<uint> IncludeHistoryFormat = new(() => NativeMethods.RegisterClipboardFormat("CanIncludeInClipboardHistory"));
+    private static readonly Lazy<uint> ViewerIgnoreFormat = new(() => NativeMethods.RegisterClipboardFormat("CF_CLIPBOARD_VIEWER_IGNORE"));
+    private volatile uint _pngFormat;
+    private volatile uint _htmlFormat;
+    private volatile uint _rtfFormat;
     private uint _ownSequence;
     private uint _lastSequence;
     private long _ownUntil;
     private string? _ownHash;
     private volatile bool _paused;
     private volatile bool _running;
+    private int _disposed;
     private int _dirty;
     private int _posted;
     private int _failStreak;
@@ -88,6 +89,17 @@ internal sealed class ClipboardService
         }
     }
 
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        Unlisten();
+        _signal.Dispose();
+    }
+
     public void NotifyChanged()
     {
         if (!_running)
@@ -125,7 +137,6 @@ internal sealed class ClipboardService
     /// </summary>
     public void SetTextSecret(string text, int clearSeconds)
     {
-        EnsureExclusionFormats();
         var bytes = Encoding.Unicode.GetBytes(text + "\0");
         var sequence = Edit(() =>
         {
@@ -139,9 +150,15 @@ internal sealed class ClipboardService
 
             // 三个标记都是「存在即生效」的约定格式；CanIncludeInClipboardHistory
             // 带值：DWORD 0 = 明确告知 Windows 剪贴板历史不要收录。
-            Put(_excludeMonitorFormat, [1]);
-            Put(_viewerIgnoreFormat, [1]);
-            Put(_includeHistoryFormat, new byte[4]);
+            // 若隐私标记未能挂上，清掉刚写入的明文并抛出失败，绝不让不带标记的密码留在剪贴板。
+            if (!TryPut(ExcludeMonitorFormat.Value, [1])
+                || !TryPut(ViewerIgnoreFormat.Value, [1])
+                || !TryPut(IncludeHistoryFormat.Value, new byte[4]))
+            {
+                NativeMethods.EmptyClipboard();
+                throw new InvalidOperationException("无法写入剪贴板隐私保护标记。");
+            }
+
             return NativeMethods.GetClipboardSequenceNumber();
         });
         FinishOwn(Hashing.OfText(text), sequence);
@@ -171,32 +188,30 @@ internal sealed class ClipboardService
 
             _secretClearTimer = new System.Threading.Timer(_ =>
             {
-                uint expected;
-                lock (_clip)
-                {
-                    expected = _secretClearSequence;
-                }
-
                 try
                 {
-                    // 序列号不一致说明用户已经复制了别的东西，绝不能清掉别人的内容。
-                    if (expected == 0 || NativeMethods.GetClipboardSequenceNumber() != expected)
+                    lock (_clip)
                     {
-                        return;
-                    }
-
-                    if (NativeMethods.OpenClipboard(_owner))
-                    {
-                        try
+                        var expected = _secretClearSequence;
+                        // 序列号不一致说明用户已经复制了别的东西，绝不能清掉别人的内容。
+                        if (expected == 0 || NativeMethods.GetClipboardSequenceNumber() != expected)
                         {
-                            if (NativeMethods.GetClipboardSequenceNumber() == expected)
-                            {
-                                NativeMethods.EmptyClipboard();
-                            }
+                            return;
                         }
-                        finally
+
+                        if (NativeMethods.OpenClipboard(_owner))
                         {
-                            NativeMethods.CloseClipboard();
+                            try
+                            {
+                                if (NativeMethods.GetClipboardSequenceNumber() == expected)
+                                {
+                                    NativeMethods.EmptyClipboard();
+                                }
+                            }
+                            finally
+                            {
+                                NativeMethods.CloseClipboard();
+                            }
                         }
                     }
                 }
@@ -632,42 +647,26 @@ internal sealed class ClipboardService
         return NativeMethods.CopyGlobalBytes(handle);
     }
 
-    private static void EnsureExclusionFormats()
-    {
-        if (_excludeMonitorFormat == 0)
-        {
-            _excludeMonitorFormat = NativeMethods.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
-        }
-
-        if (_includeHistoryFormat == 0)
-        {
-            _includeHistoryFormat = NativeMethods.RegisterClipboardFormat("CanIncludeInClipboardHistory");
-        }
-
-        if (_viewerIgnoreFormat == 0)
-        {
-            _viewerIgnoreFormat = NativeMethods.RegisterClipboardFormat("CF_CLIPBOARD_VIEWER_IGNORE");
-        }
-    }
-
     /// <summary>必须在 OpenClipboard 成功后调用：命中任一「请勿收录」标记返回 true。</summary>
     private static bool HasExclusionMarker()
     {
-        EnsureExclusionFormats();
-        if ((_excludeMonitorFormat != 0 && NativeMethods.IsClipboardFormatAvailable(_excludeMonitorFormat))
-            || (_viewerIgnoreFormat != 0 && NativeMethods.IsClipboardFormatAvailable(_viewerIgnoreFormat)))
+        var exclude = ExcludeMonitorFormat.Value;
+        var viewer = ViewerIgnoreFormat.Value;
+        if ((exclude != 0 && NativeMethods.IsClipboardFormatAvailable(exclude))
+            || (viewer != 0 && NativeMethods.IsClipboardFormatAvailable(viewer)))
         {
             return true;
         }
 
-        if (_includeHistoryFormat == 0 || !NativeMethods.IsClipboardFormatAvailable(_includeHistoryFormat))
+        var include = IncludeHistoryFormat.Value;
+        if (include == 0 || !NativeMethods.IsClipboardFormatAvailable(include))
         {
             return false;
         }
 
         // CanIncludeInClipboardHistory 是带值的 DWORD：0 = 不要进剪贴板历史。
         // 格式存在但读不出值时按排除处理——宁可少记一条，不可错记一条密码。
-        var value = CopyLimited(_includeHistoryFormat, 4);
+        var value = CopyLimited(include, 4);
         return value == null || value.Length < 4 || BitConverter.ToUInt32(value, 0) == 0;
     }
 
@@ -815,12 +814,23 @@ internal sealed class ClipboardService
     }
 
     private static void Put(uint format, byte[] bytes)
+        => TryPut(format, bytes);
+
+    private static bool TryPut(uint format, byte[] bytes)
     {
+        if (format == 0)
+        {
+            return false;
+        }
+
         var handle = NativeMethods.AllocBytes(bytes);
         if (NativeMethods.SetClipboardData(format, handle) == IntPtr.Zero)
         {
             NativeMethods.GlobalFree(handle);
+            return false;
         }
+
+        return true;
     }
 
     private void FinishOwn(string hash, uint sequence = 0)
@@ -846,16 +856,23 @@ internal sealed class ClipboardService
 
     private bool IsOwnHash(CapturedClip? clip)
     {
-        return _ownSequence == 0
-            && clip != null
-            && _ownHash != null
-            && Environment.TickCount64 < _ownUntil
-            && clip.Value.Hash == _ownHash;
+        if (clip == null)
+        {
+            return false;
+        }
+
+        lock (_clip)
+        {
+            return _ownSequence == 0
+                && _ownHash != null
+                && Environment.TickCount64 < _ownUntil
+                && clip.Value.Hash == _ownHash;
+        }
     }
 
     private void Signal()
     {
-        if (Interlocked.CompareExchange(ref _posted, 1, 0) == 0)
+        if (_disposed == 0 && Interlocked.CompareExchange(ref _posted, 1, 0) == 0)
         {
             _signal.Release();
         }

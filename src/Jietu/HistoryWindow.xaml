@@ -18,93 +18,6 @@
                 <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent"/>
                 <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent"/>
 
-                <!-- 搜索输入：去掉默认模板的删除按钮与聚焦下划线，文字垂直居中 -->
-                <Style x:Key="HistSearchBoxStyle" TargetType="TextBox" BasedOn="{StaticResource AppFieldInnerStyle}">
-                    <Setter Property="Padding" Value="6,0"/>
-                    <Setter Property="FontSize" Value="12.5"/>
-                    <Setter Property="VerticalAlignment" Value="Center"/>
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="TextBox">
-                                <Grid Background="Transparent">
-                                    <ScrollViewer x:Name="ContentElement"
-                                                  Background="Transparent"
-                                                  Padding="{TemplateBinding Padding}"
-                                                  VerticalAlignment="Center"
-                                                  HorizontalAlignment="Stretch"
-                                                  HorizontalScrollMode="Auto"
-                                                  HorizontalScrollBarVisibility="Hidden"
-                                                  VerticalScrollMode="Disabled"
-                                                  VerticalScrollBarVisibility="Hidden"
-                                                  IsTabStop="False"
-                                                  AutomationProperties.AccessibilityView="Raw"/>
-                                    <ContentPresenter x:Name="PlaceholderTextContentPresenter"
-                                                      Content="{TemplateBinding PlaceholderText}"
-                                                      Padding="{TemplateBinding Padding}"
-                                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                      VerticalAlignment="Center"
-                                                      HorizontalAlignment="Left"
-                                                      IsHitTestVisible="False"/>
-                                </Grid>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-
-                <!-- 分段控件（Apple Segmented Control）中的单个分段：自绘模板保证文字严格居中 -->
-                <Style x:Key="HistSegmentStyle" TargetType="Button">
-                    <Setter Property="Background" Value="Transparent"/>
-                    <Setter Property="BorderThickness" Value="0"/>
-                    <Setter Property="Padding" Value="0"/>
-                    <Setter Property="MinWidth" Value="0"/>
-                    <Setter Property="MinHeight" Value="0"/>
-                    <Setter Property="Height" Value="28"/>
-                    <Setter Property="HorizontalAlignment" Value="Stretch"/>
-                    <Setter Property="VerticalAlignment" Value="Center"/>
-                    <Setter Property="CornerRadius" Value="{StaticResource RadiusButton}"/>
-                    <Setter Property="FontSize" Value="12"/>
-                    <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <Setter Property="UseSystemFocusVisuals" Value="False"/>
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="Button">
-                                <Grid x:Name="SegmentRoot" Background="Transparent">
-                                    <VisualStateManager.VisualStateGroups>
-                                        <VisualStateGroup x:Name="CommonStates">
-                                            <VisualStateGroup.Transitions>
-                                                <VisualTransition GeneratedDuration="0:0:0.12">
-                                                    <VisualTransition.GeneratedEasingFunction>
-                                                        <CubicEase EasingMode="EaseOut"/>
-                                                    </VisualTransition.GeneratedEasingFunction>
-                                                </VisualTransition>
-                                            </VisualStateGroup.Transitions>
-                                            <VisualState x:Name="Normal"/>
-                                            <VisualState x:Name="PointerOver">
-                                                <VisualState.Setters>
-                                                    <Setter Target="HoverPlate.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}"/>
-                                                </VisualState.Setters>
-                                            </VisualState>
-                                            <VisualState x:Name="Pressed">
-                                                <VisualState.Setters>
-                                                    <Setter Target="HoverPlate.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
-                                                </VisualState.Setters>
-                                            </VisualState>
-                                            <VisualState x:Name="Disabled"/>
-                                        </VisualStateGroup>
-                                    </VisualStateManager.VisualStateGroups>
-                                    <Border x:Name="HoverPlate" Background="Transparent"
-                                            CornerRadius="{TemplateBinding CornerRadius}"/>
-                                    <ContentPresenter Content="{TemplateBinding Content}"
-                                                      ContentTemplate="{TemplateBinding ContentTemplate}"
-                                                      HorizontalAlignment="Stretch"
-                                                      VerticalAlignment="Center"
-                                                      HorizontalContentAlignment="Center"/>
-                                </Grid>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-
                 <!-- 行内动作按钮：悬停才淡入，常态完全隐形 -->
                 <Style x:Key="HistRowActionStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="Width" Value="22"/>
@@ -136,12 +49,6 @@
             </ResourceDictionary>
         </Grid.Resources>
 
-        <!-- 第 0 层：真玻璃底。窗口显示前抓它背后那块桌面，磨砂 + 边缘折射后贴在这里，
-             和托盘菜单是同一张图、同一套引擎；抓不到（锁屏/受保护画面）时退回 Mica。
-             包一层 Canvas：Canvas 的测量尺寸恒为 0，图片不会被 Auto 行算进去而把标题栏撑开 -->
-        <Canvas Grid.RowSpan="7" IsHitTestVisible="False">
-            <Image x:Name="GlassBackdrop" Stretch="Fill" Visibility="Collapsed"/>
-        </Canvas>
         <!-- 第 1 层：很薄的一层冷雾，只用来统一色调与压对比，不能盖掉下面的玻璃 -->
         <Border Grid.RowSpan="7" IsHitTestVisible="False" Background="{ThemeResource GlassVeilBrush}"/>
         <!-- 第 2 层：顶部反光。玻璃的「厚」是靠这道光读出来的，和托盘菜单的斜向光泽同源 -->
@@ -153,7 +60,7 @@
 
         <!-- ① 标题栏：应用色块 + 标题 + 结果数 -->
         <Border Grid.Row="0" BorderBrush="{ThemeResource HistDividerBrush}" BorderThickness="0,0,0,1">
-            <Grid Height="48" ColumnDefinitions="*,138">
+            <Grid Height="48" ColumnDefinitions="*,140">
                 <Grid x:Name="TitleBar" Background="Transparent">
                     <StackPanel Orientation="Horizontal" Spacing="12" Margin="14,0,0,0" VerticalAlignment="Center">
                         <Border Width="26" Height="26" CornerRadius="{StaticResource RadiusButton}" VerticalAlignment="Center">
@@ -185,13 +92,13 @@
                 <Grid ColumnDefinitions="Auto,*,Auto">
                     <FontIcon Glyph="&#xE721;" FontSize="12" Margin="11,0,0,0" IsHitTestVisible="False"
                               VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                    <TextBox x:Name="SearchBox" Grid.Column="1" Style="{StaticResource HistSearchBoxStyle}"
+                    <TextBox x:Name="SearchBox" Grid.Column="1" Style="{StaticResource AppSearchBoxStyle}"
                              PlaceholderText="搜索剪贴板历史"
                              TextChanged="OnSearch" KeyDown="OnKeyDown"
                              GotFocus="OnSearchFocus" LostFocus="OnSearchFocusOut"
                              AutomationProperties.Name="搜索历史"/>
-                    <Button x:Name="ClearSearchButton" Grid.Column="2" Style="{StaticResource HistRowActionStyle}"
-                            Width="20" Height="20" Margin="0,0,7,0" Visibility="Collapsed"
+                    <Button x:Name="ClearSearchButton" Grid.Column="2" Style="{StaticResource AppSearchClearButtonStyle}"
+                            Visibility="Collapsed"
                             Click="OnClearSearch" ToolTipService.ToolTip="清空搜索">
                         <FontIcon Glyph="&#xE711;" FontSize="8.5"/>
                     </Button>
@@ -213,35 +120,35 @@
                     </Border.RenderTransform>
                 </Border>
                 <Grid ColumnDefinitions="*,*,*,*,*" Margin="3,0">
-                    <Button x:Name="FilterAllButton" Style="{StaticResource HistSegmentStyle}"
+                    <Button x:Name="FilterAllButton" Style="{StaticResource AppSegmentStyle}"
                             Click="OnFilterClick" Tag="All" CornerRadius="{StaticResource RadiusButton}">
                         <TextBlock Text="全部" FontSize="12"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Foreground="{Binding Foreground, ElementName=FilterAllButton}"
                                    FontWeight="{Binding FontWeight, ElementName=FilterAllButton}"/>
                     </Button>
-                    <Button x:Name="FilterTextButton" Grid.Column="1" Style="{StaticResource HistSegmentStyle}"
+                    <Button x:Name="FilterTextButton" Grid.Column="1" Style="{StaticResource AppSegmentStyle}"
                             Click="OnFilterClick" Tag="Text" CornerRadius="{StaticResource RadiusButton}">
                         <TextBlock Text="文本" FontSize="12"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Foreground="{Binding Foreground, ElementName=FilterTextButton}"
                                    FontWeight="{Binding FontWeight, ElementName=FilterTextButton}"/>
                     </Button>
-                    <Button x:Name="FilterImageButton" Grid.Column="2" Style="{StaticResource HistSegmentStyle}"
+                    <Button x:Name="FilterImageButton" Grid.Column="2" Style="{StaticResource AppSegmentStyle}"
                             Click="OnFilterClick" Tag="Image" CornerRadius="{StaticResource RadiusButton}">
                         <TextBlock Text="图片" FontSize="12"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Foreground="{Binding Foreground, ElementName=FilterImageButton}"
                                    FontWeight="{Binding FontWeight, ElementName=FilterImageButton}"/>
                     </Button>
-                    <Button x:Name="FilterShotButton" Grid.Column="3" Style="{StaticResource HistSegmentStyle}"
+                    <Button x:Name="FilterShotButton" Grid.Column="3" Style="{StaticResource AppSegmentStyle}"
                             Click="OnFilterClick" Tag="Shot" CornerRadius="{StaticResource RadiusButton}">
                         <TextBlock Text="截图" FontSize="12"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Foreground="{Binding Foreground, ElementName=FilterShotButton}"
                                    FontWeight="{Binding FontWeight, ElementName=FilterShotButton}"/>
                     </Button>
-                    <Button x:Name="FilterPinnedButton" Grid.Column="4" Style="{StaticResource HistSegmentStyle}"
+                    <Button x:Name="FilterPinnedButton" Grid.Column="4" Style="{StaticResource AppSegmentStyle}"
                             Click="OnFilterClick" Tag="Pinned" CornerRadius="{StaticResource RadiusButton}">
                         <TextBlock Text="已固定" FontSize="12"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -343,9 +250,6 @@
                                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                                                    FontSize="12" LineHeight="18"
                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                        <TextBlock Visibility="{Binding ImageNoTextVisibility}"
-                                                   Text="未识别到文字" FontSize="11.5" VerticalAlignment="Center"
-                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
                                     </Grid>
                                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8"
                                                 VerticalAlignment="Center" Height="15">

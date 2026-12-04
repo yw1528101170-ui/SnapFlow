@@ -25,7 +25,7 @@ public sealed class ToastWindow : IDisposable, IToastSink
 
     private readonly IntPtr _hwnd;
     private readonly NativeMethods.WndProc _wndProc;
-    private readonly nuint _gdiplusToken;
+    private readonly bool _gdiplusAcquired;
     private readonly DispatcherQueueTimer? _frameTimer;
     private readonly DispatcherQueueTimer? _dwellTimer;
     private readonly LayeredCanvas _canvas = new();
@@ -64,8 +64,7 @@ public sealed class ToastWindow : IDisposable, IToastSink
 
     public ToastWindow()
     {
-        var input = OverlayGdi.GdiplusStartupInput.Default;
-        OverlayGdi.GdiplusStartup(out _gdiplusToken, ref input, IntPtr.Zero);
+        _gdiplusAcquired = OverlayGdi.AcquireGdiplus();
 
         _wndProc = (hwnd, msg, wParam, lParam) => NativeMethods.DefWindowProc(hwnd, msg, wParam, lParam);
         var hInst = NativeMethods.GetModuleHandle(null);
@@ -542,9 +541,9 @@ public sealed class ToastWindow : IDisposable, IToastSink
         _canvas.Dispose();
         _probe.Dispose();
         _glass?.Dispose();
-        if (_gdiplusToken != 0)
+        if (_gdiplusAcquired)
         {
-            OverlayGdi.GdiplusShutdown(_gdiplusToken);
+            OverlayGdi.ReleaseGdiplus();
         }
     }
 }

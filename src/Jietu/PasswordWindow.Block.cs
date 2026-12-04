@@ -90,6 +90,7 @@ public sealed partial class PasswordWindow
     /// </summary>
     private void OnRetryAfterMove(object sender, RoutedEventArgs e)
     {
+        _vault.Reclassify();
         RefreshState();
         if (_vault.State != VaultState.Blocked)
         {

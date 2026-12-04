@@ -42,8 +42,11 @@ internal sealed class SettingsApplier
         _track = track;
     }
 
-    /// <summary>当前生效的设置。TryApply 成功后整体替换为新实例。</summary>
+    /// <summary>当前生效的设置。TryApply 或状态切换后整体替换为新实例或更新后通知订阅方。</summary>
     public AppSettings Current => _current;
+
+    /// <summary>当通过托盘菜单等外部入口变更设置时触发（在 UI 线程调用）。</summary>
+    public event Action? Changed;
 
     /// <summary>保存设置；写盘失败时必须让用户看见，而不是静默停在“内存已改、磁盘没写”的状态。</summary>
     public void Save()
@@ -85,14 +88,22 @@ internal sealed class SettingsApplier
         error = Register(shot, history, vault, markdown);
         if (error != null)
         {
-            RegisterCurrent();
+            var rollbackError = RegisterCurrent();
+            if (rollbackError != null)
+            {
+                Log.Error("热键回滚注册失败：" + rollbackError);
+            }
             return error;
         }
 
         // 先落盘、再改运行时：写盘失败时回滚热键并保持旧设置，避免「界面看起来改了、重启后回退」。
         if (!SettingsService.Save(AppPaths.SettingsFile, next))
         {
-            RegisterCurrent();
+            var rollbackError = RegisterCurrent();
+            if (rollbackError != null)
+            {
+                Log.Error("热键回滚注册失败：" + rollbackError);
+            }
             return SettingsService.LastSaveError ?? "设置无法写入磁盘。";
         }
 
@@ -112,6 +123,7 @@ internal sealed class SettingsApplier
         }
         _peekHistory()?.SetPaused(next.Paused);
         _tray.UpdateTip(next.Paused);
+        Changed?.Invoke();
         return null;
     }
 
@@ -173,37 +185,69 @@ internal sealed class SettingsApplier
 
     public void SetPaused(bool paused)
     {
-        _current.Paused = paused;
+        var next = _current.Clone();
+        next.Paused = paused;
+        if (!SettingsService.Save(AppPaths.SettingsFile, next))
+        {
+            _toast.Show(SettingsService.LastSaveError ?? "设置无法写入磁盘。");
+            return;
+        }
+
+        _current = next;
         _clipboard.Paused = paused;
-        Save();
         _peekHistory()?.SetPaused(paused);
         _tray.UpdateTip(paused);
         _toast.Show(paused ? "已暂停剪贴板记录" : "已恢复剪贴板记录");
+        Changed?.Invoke();
     }
 
-    public void ToggleStartup()
+    public void SetRunAtStartup(bool enabled)
     {
-        _current.RunAtStartup = !_current.RunAtStartup;
-        StartupService.Apply(_current.RunAtStartup);
-        Save();
-        _toast.Show(_current.RunAtStartup ? "已开启开机自启动" : "已关闭开机自启动");
+        var next = _current.Clone();
+        next.RunAtStartup = enabled;
+        StartupService.Apply(enabled);
+        if (!SettingsService.Save(AppPaths.SettingsFile, next))
+        {
+            _toast.Show(SettingsService.LastSaveError ?? "设置无法写入磁盘。");
+            return;
+        }
+
+        _current = next;
+        _toast.Show(enabled ? "已开启开机自启动" : "已关闭开机自启动");
+        Changed?.Invoke();
     }
 
     public void ToggleOsd()
     {
-        _current.ShowOsd = !_current.ShowOsd;
-        _osd.SetEnabled(_current.ShowOsd);
-        _hardwareMonitor.Enabled = _current.ShowOsd;
-        Save();
-        _toast.Show(_current.ShowOsd ? "已开启性能悬浮窗" : "已关闭性能悬浮窗");
+        var next = _current.Clone();
+        next.ShowOsd = !next.ShowOsd;
+        if (!SettingsService.Save(AppPaths.SettingsFile, next))
+        {
+            _toast.Show(SettingsService.LastSaveError ?? "设置无法写入磁盘。");
+            return;
+        }
+
+        _current = next;
+        _osd.SetEnabled(next.ShowOsd);
+        _hardwareMonitor.Enabled = next.ShowOsd;
+        _toast.Show(next.ShowOsd ? "已开启性能悬浮窗" : "已关闭性能悬浮窗");
+        Changed?.Invoke();
     }
 
     public void SetOsdDisplay(string display)
     {
-        _current.OsdDisplay = display;
+        var next = _current.Clone();
+        next.OsdDisplay = display;
+        if (!SettingsService.Save(AppPaths.SettingsFile, next))
+        {
+            _toast.Show(SettingsService.LastSaveError ?? "设置无法写入磁盘。");
+            return;
+        }
+
+        _current = next;
         _osd.SetTargetDisplay(display);
-        Save();
         _toast.Show(string.Equals(display, "FollowCursor", StringComparison.OrdinalIgnoreCase) ? "悬浮窗将跟随鼠标所在屏幕" : "悬浮窗已固定在主显示器");
+        Changed?.Invoke();
     }
 
     /// <summary>保存目录生效值：未自定义时落在「图片\SnapFlow」。</summary>

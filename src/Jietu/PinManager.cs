@@ -2,7 +2,7 @@ namespace Jietu;
 
 /// <summary>
 /// 桌面贴图窗口的生命周期管理：创建/接线、注销、批量关闭、幽灵恢复与文件占用查询。
-/// 从 AppHost 拆出；窗口事件接线（复制走后台、AI 识图、便签复制）只在这里出现一次。
+/// 从 AppHost 拆出；窗口事件接线（复制走后台、便签复制）只在这里出现一次。
 /// </summary>
 internal sealed class PinManager
 {
@@ -10,18 +10,15 @@ internal sealed class PinManager
     private readonly ClipboardService _clipboard;
     private readonly ToastWindow _toast;
     private readonly Action<Task> _track;
-    private readonly Action<byte[], string?> _openAiVision;
 
     public PinManager(
         ClipboardService clipboard,
         ToastWindow toast,
-        Action<Task> track,
-        Action<byte[], string?> openAiVision)
+        Action<Task> track)
     {
         _clipboard = clipboard;
         _toast = toast;
         _track = track;
-        _openAiVision = openAiVision;
     }
 
     /// <summary>当前贴图数量（线程安全快照，托盘菜单用）。</summary>
@@ -58,8 +55,7 @@ internal sealed class PinManager
     }
 
     /// <summary>
-    /// 贴图窗口（文字/图片两种形态）共用的生命周期接线：关闭即注销、复制走后台、
-    /// AI 识图开主窗口。
+    /// 贴图窗口（文字/图片两种形态）共用的生命周期接线：关闭即注销、复制走后台。
     /// </summary>
     private PinWindow CreatePinnedWindow()
     {
@@ -72,7 +68,6 @@ internal sealed class PinManager
             }
         };
         window.CopyRequested += pinned => _track(CopyAsync(pinned));
-        window.AiVisionRequested += bytes => _openAiVision(bytes, null);
         window.CopyTextRequested += copied =>
         {
             _clipboard.SetText(copied);

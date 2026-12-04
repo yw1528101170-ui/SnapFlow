@@ -62,18 +62,43 @@ public static class VaultBridgeProtocol
         return requestHost.EndsWith("." + entryHost, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>取 URL 的 host；没有 scheme 的裸域名（用户手存的 "example.com"）原样返回；www. 前缀视作等价。</summary>
+    /// <summary>同站点精确 host 匹配（含 www. 等价，不含子域后缀），用于 SaveLoginAsync 更新定位，防止子域覆盖主域凭据。</summary>
+    public static bool ExactHostMatches(string entryUrl, string requestUrl)
+    {
+        if (string.IsNullOrWhiteSpace(entryUrl) || string.IsNullOrWhiteSpace(requestUrl))
+        {
+            return false;
+        }
+
+        var entryHost = HostOf(entryUrl);
+        var requestHost = HostOf(requestUrl);
+        return entryHost.Length > 0
+            && requestHost.Length > 0
+            && requestHost.Equals(entryHost, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>取 URL 的 host；没有 scheme 的裸域名（如 "example.com" 或 "example.com:8080/login"）同样解析出纯 host；www. 前缀视作等价。</summary>
     private static string HostOf(string url)
     {
+        var trimmed = url.Trim();
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
         string text;
-        if (Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "ftp")
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "ftp")
         {
             text = uri.Host;
         }
+        else if (!trimmed.Contains("://", StringComparison.Ordinal)
+                 && Uri.TryCreate("https://" + trimmed, UriKind.Absolute, out var schemeless))
+        {
+            text = schemeless.Host;
+        }
         else
         {
-            // 去掉可能存在的路径尾巴。
-            text = url.Trim().TrimEnd('/');
+            text = trimmed.TrimEnd('/');
             var slash = text.IndexOf('/');
             text = slash > 0 ? text[..slash] : text;
         }
@@ -203,17 +228,24 @@ internal sealed class VaultBridge : IDisposable
             security);
     }
 
+    private const int MaxPipeLineBytes = 1024 * 1024;
+
     private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken ct)
     {
         try
         {
-            using var reader = new StreamReader(pipe, System.Text.Encoding.UTF8, leaveOpen: true);
             await using var writer = new StreamWriter(pipe, System.Text.Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
             while (!ct.IsCancellationRequested && pipe.IsConnected)
             {
-                var line = await reader.ReadLineAsync(ct);
+                var line = await ReadLineBoundedAsync(pipe, MaxPipeLineBytes, ct);
                 if (line == null)
                 {
+                    return;
+                }
+
+                if (line.Length == 0)
+                {
+                    await writer.WriteLineAsync(Error("message-too-large"));
                     return;
                 }
 
@@ -235,6 +267,38 @@ internal sealed class VaultBridge : IDisposable
         finally
         {
             try { pipe.Dispose(); } catch { }
+        }
+    }
+
+    private static async Task<string?> ReadLineBoundedAsync(Stream stream, int maxBytes, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        var single = new byte[1];
+        while (true)
+        {
+            var n = await stream.ReadAsync(single.AsMemory(0, 1), ct);
+            if (n == 0)
+            {
+                return ms.Length == 0 ? null : System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+            }
+
+            var b = single[0];
+            if (b == '\n')
+            {
+                return System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+            }
+
+            if (b == '\r')
+            {
+                continue;
+            }
+
+            if (ms.Length >= maxBytes)
+            {
+                return string.Empty;
+            }
+
+            ms.WriteByte(b);
         }
     }
 
@@ -289,6 +353,12 @@ internal sealed class VaultBridge : IDisposable
 
     private async Task<string> HandleHelloAsync(JsonElement root, CancellationToken ct)
     {
+        if (!_limiter.TryAcquire(out var retryAfter))
+        {
+            _audit.Record("pair", VaultAuditResult.RateLimited);
+            return Json(new { type = "error", reason = "rate-limited", retryAfterSeconds = retryAfter });
+        }
+
         if (!_settings().VaultBrowserIntegration)
         {
             return Error("integration-disabled");
@@ -301,7 +371,7 @@ internal sealed class VaultBridge : IDisposable
         }
 
         var tokenHash = Hashing.OfText(token);
-        var displayName = GetString(root, "name") ?? "未知浏览器";
+        var displayName = SanitizeDisplayName(GetString(root, "name"));
         var (trusted, unlocked) = await ReadVaultAsync(v => (
             v.Data?.TrustedBrowsers.Any(b => b.TokenHash == tokenHash) == true,
             v.IsUnlocked));
@@ -352,6 +422,24 @@ internal sealed class VaultBridge : IDisposable
 
     private async Task<string> StatusAsync()
     {
+        if (!_limiter.TryAcquire(out var retryAfter))
+        {
+            return Json(new { type = "error", reason = "rate-limited", retryAfterSeconds = retryAfter });
+        }
+
+        if (!_settings().VaultBrowserIntegration)
+        {
+            return Json(new
+            {
+                type = "status",
+                exists = false,
+                locked = true,
+                blocked = (string?)null,
+                formatVersion = 0,
+                integration = false,
+            });
+        }
+
         var (exists, locked, blockKind, blockReason) = await ReadVaultAsync(v => (
             v.Exists,
             !v.IsUnlocked,
@@ -534,7 +622,7 @@ internal sealed class VaultBridge : IDisposable
             var now = DateTimeOffset.UtcNow;
             var existing = data.Entries.FirstOrDefault(e =>
                 e.Kind == "login"
-                && VaultBridgeProtocol.UrlMatches(e.Url, url)
+                && VaultBridgeProtocol.ExactHostMatches(e.Url, url)
                 && string.Equals(e.Username, username, StringComparison.OrdinalIgnoreCase));
 
             if (existing != null)
@@ -592,6 +680,16 @@ internal sealed class VaultBridge : IDisposable
 
     private string Generate(JsonElement root)
     {
+        if (!_limiter.TryAcquire(out var retryAfter))
+        {
+            return Json(new { type = "error", reason = "rate-limited", retryAfterSeconds = retryAfter });
+        }
+
+        if (!_settings().VaultBrowserIntegration)
+        {
+            return Error("integration-disabled");
+        }
+
         try
         {
             var password = GetInt(root, "words") is > 0 and var words
@@ -606,6 +704,31 @@ internal sealed class VaultBridge : IDisposable
             Log.Info("VaultBridge 生成密码失败：" + ex.Message);
             return Error("generate-failed");
         }
+    }
+
+    private static string SanitizeDisplayName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "未知浏览器";
+        }
+
+        var sb = new System.Text.StringBuilder(Math.Min(raw.Length, 64));
+        foreach (var ch in raw.Trim())
+        {
+            if (char.IsControl(ch))
+            {
+                continue;
+            }
+
+            sb.Append(ch);
+            if (sb.Length >= 64)
+            {
+                break;
+            }
+        }
+
+        return sb.Length > 0 ? sb.ToString() : "未知浏览器";
     }
 
     private static string? GetString(JsonElement root, string name)

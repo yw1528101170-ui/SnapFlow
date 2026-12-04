@@ -1,5 +1,4 @@
 ﻿using Microsoft.UI;
-using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -7,13 +6,11 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using System.Globalization;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI;
-using Windows.UI.Core;
 
 namespace Jietu;
 
@@ -49,7 +46,6 @@ public sealed partial class SettingsWindow : Window
         ["General"] = ("常规与自启", "启动、存储与显示器策略"),
         ["Clipboard"] = ("剪贴板历史", "保留期限与隐私过滤"),
         ["Osd"] = ("性能监视器", "屏幕悬浮挂件 OSD"),
-        ["Ai"] = ("AI 视觉配置", "多模态模型接入"),
         ["Vault"] = ("密码库", "本地加密凭据与自动填充"),
         ["About"] = ("关于 SnapFlow", "版本信息与开源许可"),
     };
@@ -79,7 +75,8 @@ public sealed partial class SettingsWindow : Window
         };
 
         OsdPreviewStage.SizeChanged += (_, _) => RefreshOsdPreview();
-        SettingsNav.SelectedItem = SettingsNav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault();
+        SettingsNav.SelectedItem = NavGeneral;
+        _host.SettingsChanged += OnHostSettingsChanged;
 
         // 关于页与侧栏版本号跟随程序集（csproj 的 <Version>），升版时无需改这里。
         var ver = GetType().Assembly.GetName().Version;
@@ -91,6 +88,28 @@ public sealed partial class SettingsWindow : Window
     public void AllowClose() => _allowClose = true;
 
     public void Show(string? error)
+    {
+        LoadFromSettings(error);
+        if ((SettingsNav.SelectedItem as NavigationViewItem)?.Tag as string == "Osd")
+        {
+            StartOsdPreview();
+        }
+
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        AppWindow.MoveAndResize(ScreenUtil.PlaceNearCursor(hwnd, 824, 648));
+        Motion.WindowIn(Root);
+        Activate();
+    }
+
+    private void OnHostSettingsChanged()
+    {
+        if (AppWindow.IsVisible)
+        {
+            LoadFromSettings(null);
+        }
+    }
+
+    private void LoadFromSettings(string? error)
     {
         _loading = true;
         try
@@ -119,12 +138,6 @@ public sealed partial class SettingsWindow : Window
                 _ => 0
             };
             FolderBox.Text = string.IsNullOrWhiteSpace(settings.SaveFolder) ? ScreenshotFiles.DefaultFolder : settings.SaveFolder;
-            AiUrlBox.Text = string.IsNullOrWhiteSpace(settings.AiApiUrl) ? AppSettings.DefaultAiApiUrl : settings.AiApiUrl;
-            AiKeyBox.Password = settings.AiApiKey ?? "";
-            AiModelBox.Text = string.IsNullOrWhiteSpace(settings.AiModel) ? AppSettings.DefaultAiModel : settings.AiModel;
-            AiPromptBox.Text = string.IsNullOrWhiteSpace(settings.AiPrompt) ? AppSettings.DefaultAiPrompt : settings.AiPrompt;
-            AiEconomySwitch.IsOn = settings.AiDetailLow;
-            UpdateAiBadges();
             RefreshVaultSection();
 
             _ignoredProcesses.Clear();
@@ -139,224 +152,39 @@ public sealed partial class SettingsWindow : Window
             // 中途任何一步抛异常都要把 _loading 收回来，否则设置页会永久失联（改什么都不保存）。
             _loading = false;
         }
-
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        AppWindow.MoveAndResize(ScreenUtil.PlaceNearCursor(hwnd, 824, 648));
-        Motion.WindowIn(Root);
-        Activate();
     }
 
     public void Dismiss()
     {
-        StopOsdPreview();
-        // 防抖中的保留天数改动先落盘再隐窗，避免刚敲完数字就关窗导致改动被吞掉。
+        // 防抖中的保留天数改动先落盘再隐窗，避免刚敲完数字就关窗导致改动被吞掉；保存失败时留住窗口让用户看到错误。
         if (_retentionTimer is { IsRunning: true })
         {
             _retentionTimer.Stop();
-            ApplyAndSave();
+            if (!ApplyAndSave())
+            {
+                return;
+            }
         }
 
+        StopOsdPreview();
         _hiding = true;
         EndRecording();
         AppWindow.Hide();
         _hiding = false;
     }
 
-    private void OnRegionHotkeyClick(object sender, RoutedEventArgs e)
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        StartRecording(RegionHotkeyBtn, RegionKeycapsHost);
-    }
-
-    private void OnHistoryHotkeyClick(object sender, RoutedEventArgs e)
-    {
-        StartRecording(HistoryHotkeyBtn, HistoryKeycapsHost);
-    }
-
-    private void OnVaultHotkeyClick(object sender, RoutedEventArgs e)
-    {
-        StartRecording(VaultHotkeyBtn, VaultKeycapsHost);
-    }
-
-    private void OnMarkdownHotkeyClick(object sender, RoutedEventArgs e)
-    {
-        StartRecording(MarkdownHotkeyBtn, MarkdownKeycapsHost);
-    }
-
-    private void StartRecording(Button btn, StackPanel host)
-    {
-        EndRecording();
-        _recordingButton = btn;
-        // 模板里的自定义录制态：品牌色描边 + 呼吸光晕；其余按钮进入禁用态避免同时录制。
-        VisualStateManager.GoToState(btn, "Recording", true);
-        foreach (var other in HotkeyButtons)
-        {
-            other.IsEnabled = other != btn;
-        }
-        host.Children.Clear();
-        var recordingText = new TextBlock
-        {
-            Text = "按下新快捷键，Esc 取消",
-            FontSize = 12.5,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = (Brush)Application.Current.Resources["SnapFlowAccentBrush"],
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        host.Children.Add(recordingText);
-    }
-
-    private void EndRecording()
-    {
-        foreach (var button in HotkeyButtons)
-        {
-            button.IsEnabled = true;
-        }
-        if (_recordingButton == null)
+        if (_recordingButton != null)
         {
             return;
         }
 
-        // RecordingStates 组没有 Normal 态，用模板里约定的空 Idle 态把录制态带回去。
-        VisualStateManager.GoToState(_recordingButton, "Idle", true);
-        _recordingButton = null;
-    }
-
-    /// <summary>三颗可录制的热键按钮（截图 / 历史 / 密码库）：录制期间互斥禁用，结束整组恢复。</summary>
-    private Button[] HotkeyButtons => [RegionHotkeyBtn, HistoryHotkeyBtn, VaultHotkeyBtn, MarkdownHotkeyBtn];
-
-    private void OnHotkeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (_recordingButton == null)
+        if (e.Key == VirtualKey.Escape || (e.Key == VirtualKey.W && Down(VirtualKey.Control)))
         {
-            return;
+            e.Handled = true;
+            Dismiss();
         }
-
-        e.Handled = true;
-        if (e.Key == VirtualKey.Escape)
-        {
-            // 取消录制
-            EndRecording();
-            RenderHotkeyKeycaps();
-            ShowError(null);
-            return;
-        }
-
-        if (IsModifier(e.Key))
-        {
-            return;
-        }
-
-        var mods = CurrentModifiers();
-        if ((mods & (HotkeyGesture.ModAlt | HotkeyGesture.ModControl | HotkeyGesture.ModWin)) == 0)
-        {
-            ShowError("快捷键请至少包含 Alt、Ctrl 或 Win。");
-            return;
-        }
-
-        var formatted = HotkeyGesture.Format(mods, (uint)e.Key);
-        // 录制结果必须能被 TryParse 解析，否则写进配置会让整页保存永久失败。
-        if (!HotkeyGesture.TryParse(formatted, out _, out var hotkeyError))
-        {
-            EndRecording();
-            RenderHotkeyKeycaps();
-            ShowError(string.IsNullOrWhiteSpace(hotkeyError) ? $"不支持把 {formatted} 设为快捷键。" : hotkeyError);
-            return;
-        }
-
-        if (_recordingButton == RegionHotkeyBtn)
-        {
-            _regionHotkey = formatted;
-        }
-        else if (_recordingButton == HistoryHotkeyBtn)
-        {
-            _historyHotkey = formatted;
-        }
-        else if (_recordingButton == VaultHotkeyBtn)
-        {
-            _vaultHotkey = formatted;
-        }
-        else if (_recordingButton == MarkdownHotkeyBtn)
-        {
-            _markdownHotkey = formatted;
-        }
-
-        EndRecording();
-        RenderHotkeyKeycaps();
-        ApplyAndSave();
-    }
-
-    private void OnResetHotkeysClick(object sender, RoutedEventArgs e)
-    {
-        EndRecording();
-        _regionHotkey = AppSettings.DefaultRegionHotkey;
-        _historyHotkey = AppSettings.DefaultHistoryHotkey;
-        _vaultHotkey = AppSettings.DefaultVaultHotkey;
-        _markdownHotkey = AppSettings.DefaultMarkdownHotkey;
-        RenderHotkeyKeycaps();
-        ApplyAndSave();
-    }
-
-    /// <summary>四个热键的键帽整组重绘：任一改动都要整组一起刷，避免只更新录到的那一行。</summary>
-    private void RenderHotkeyKeycaps()
-    {
-        RenderKeycaps(RegionKeycapsHost, _regionHotkey);
-        RenderKeycaps(HistoryKeycapsHost, _historyHotkey);
-        RenderKeycaps(VaultKeycapsHost, _vaultHotkey);
-        RenderKeycaps(MarkdownKeycapsHost, _markdownHotkey);
-    }
-
-    private void RenderKeycaps(StackPanel host, string hotkey)
-    {
-        host.Children.Clear();
-        if (string.IsNullOrWhiteSpace(hotkey))
-        {
-            host.Children.Add(new TextBlock { Text = "未设置", FontSize = 12, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
-            UpdateResetHotkeysState();
-            return;
-        }
-
-        var parts = hotkey.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (i > 0)
-            {
-                host.Children.Add(new TextBlock
-                {
-                    Text = "+",
-                    FontSize = 11,
-                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                    Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(1, 0, 1, 0),
-                });
-            }
-
-            var keyBorder = new Border
-            {
-                Style = (Style)Application.Current.Resources["HotkeyKeycapStyle"],
-                Child = new TextBlock
-                {
-                    Text = parts[i],
-                    FontSize = 11.5,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"],
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
-            };
-            host.Children.Add(keyBorder);
-        }
-
-        UpdateResetHotkeysState();
-    }
-
-    /// <summary>已是默认热键时禁用「恢复默认」，避免一个无效按钮悬在组头。</summary>
-    private void UpdateResetHotkeysState()
-    {
-        var changed = !string.Equals(_regionHotkey, AppSettings.DefaultRegionHotkey, StringComparison.OrdinalIgnoreCase)
-                      || !string.Equals(_historyHotkey, AppSettings.DefaultHistoryHotkey, StringComparison.OrdinalIgnoreCase)
-                      || !string.Equals(_vaultHotkey, AppSettings.DefaultVaultHotkey, StringComparison.OrdinalIgnoreCase)
-                      || !string.Equals(_markdownHotkey, AppSettings.DefaultMarkdownHotkey, StringComparison.OrdinalIgnoreCase);
-        ResetHotkeysButton.IsEnabled = changed;
     }
 
     private void OnSettingToggled(object sender, RoutedEventArgs e)
@@ -628,9 +456,9 @@ public sealed partial class SettingsWindow : Window
         ToolTipService.SetToolTip(chip, added ? "已在排除列表中" : $"一键排除 {proc}");
     }
 
-    private void ApplyAndSave()
+    private bool ApplyAndSave(bool? vaultBrowserIntegration = null)
     {
-        if (_loading) return;
+        if (_loading) return true;
 
         var retention = RetentionBox.Value;
         if (double.IsNaN(retention) || double.IsInfinity(retention))
@@ -639,34 +467,29 @@ public sealed partial class SettingsWindow : Window
             retention = _host.Settings.RetentionDays;
         }
 
-        var next = new AppSettings
+        // 从当前生效配置克隆后再覆写设置页控件字段，防止遗漏 Markdown 等非设置页字段被重置为默认值。
+        var next = _host.Settings.Clone();
+        next.RegionHotkey = _regionHotkey.Trim();
+        next.HistoryHotkey = _historyHotkey.Trim();
+        next.VaultHotkey = _vaultHotkey.Trim();
+        next.MarkdownHotkey = _markdownHotkey.Trim();
+        next.VaultLockMinutes = VaultLockBox.SelectedItem is ComboBoxItem lockItem && int.TryParse(lockItem.Tag?.ToString(), out var lockMinutes) ? lockMinutes : 5;
+        if (vaultBrowserIntegration.HasValue)
         {
-            RegionHotkey = _regionHotkey.Trim(),
-            HistoryHotkey = _historyHotkey.Trim(),
-            VaultHotkey = _vaultHotkey.Trim(),
-            MarkdownHotkey = _markdownHotkey.Trim(),
-            // 结构体式赋值：不在这个初始化器里显式写出来的字段都会回到默认值，
-            // LastMarkdownPath 必须带上，否则每次保存设置就把"上次编辑的笔记"清空。
-            LastMarkdownPath = _host.Settings.LastMarkdownPath,
-            VaultLockMinutes = VaultLockBox.SelectedItem is ComboBoxItem lockItem && int.TryParse(lockItem.Tag?.ToString(), out var lockMinutes) ? lockMinutes : 5,
-            VaultBrowserIntegration = _host.Settings.VaultBrowserIntegration,
-            RetentionDays = (int)Math.Clamp(Math.Round(retention), AppSettings.MinRetentionDays, AppSettings.MaxRetentionDays),
-            Paused = _host.IsPaused,
-            RunAtStartup = StartupSwitch.IsOn,
-            SaveScreenshots = SaveSwitch.IsOn,
-            RecordTerminals = TerminalSwitch.IsOn,
-            SaveFolder = FolderBox.Text.Trim(),
-            IgnoredProcesses = _ignoredProcesses.ToList(),
-            ShowOsd = OsdSwitch.IsOn,
-            OsdDisplay = (OsdDisplayBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Primary",
-            OsdHideOnCapture = OsdHideOnCaptureSwitch.IsOn,
-            MultiMonitorCaptureMode = (MultiMonitorModeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Auto",
-            AiApiUrl = string.IsNullOrWhiteSpace(AiUrlBox.Text) ? AppSettings.DefaultAiApiUrl : AiUrlBox.Text.Trim(),
-            AiApiKey = AiKeyBox.Password.Trim(),
-            AiModel = string.IsNullOrWhiteSpace(AiModelBox.Text) ? AppSettings.DefaultAiModel : AiModelBox.Text.Trim(),
-            AiPrompt = string.IsNullOrWhiteSpace(AiPromptBox.Text) ? AppSettings.DefaultAiPrompt : AiPromptBox.Text.Trim(),
-            AiDetailLow = AiEconomySwitch.IsOn,
-        };
+            next.VaultBrowserIntegration = vaultBrowserIntegration.Value;
+        }
+
+        next.RetentionDays = (int)Math.Clamp(Math.Round(retention), AppSettings.MinRetentionDays, AppSettings.MaxRetentionDays);
+        next.Paused = _host.IsPaused;
+        next.RunAtStartup = StartupSwitch.IsOn;
+        next.SaveScreenshots = SaveSwitch.IsOn;
+        next.RecordTerminals = TerminalSwitch.IsOn;
+        next.SaveFolder = FolderBox.Text.Trim();
+        next.IgnoredProcesses = _ignoredProcesses.ToList();
+        next.ShowOsd = OsdSwitch.IsOn;
+        next.OsdDisplay = (OsdDisplayBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Primary";
+        next.OsdHideOnCapture = OsdHideOnCaptureSwitch.IsOn;
+        next.MultiMonitorCaptureMode = (MultiMonitorModeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Auto";
 
         var error = _host.TryApply(next);
         if (error != null)
@@ -680,311 +503,7 @@ public sealed partial class SettingsWindow : Window
         }
 
         ShowError(error);
-    }
-
-    private void OnAiSettingChanged(object sender, RoutedEventArgs e)
-    {
-        UpdateAiBadges();
-        if (_loading) return;
-        ApplyAndSave();
-    }
-
-    // ---------------- 密码库设置 ----------------
-
-    /// <summary>从会话实时取状态（打开/锁定随时可能变化，每次进页都刷新）。</summary>
-    private void RefreshVaultSection()
-    {
-        if (VaultStatusText is null)
-        {
-            return;
-        }
-
-        var vault = _host.Vault;
-        var minutes = _host.Settings.VaultLockMinutes;
-        VaultLockBox.SelectedIndex = minutes switch
-        {
-            <= 0 => 5,
-            <= 1 => 0,
-            <= 5 => 1,
-            <= 15 => 2,
-            <= 30 => 3,
-            <= 60 => 4,
-            _ => 5,
-        };
-        RefreshBrowserIntegrationState();
-
-        if (!vault.Exists)
-        {
-            SetVaultStatusTile("Amber");
-            VaultStatusText.Text = "未创建（打开后按引导设置主密码）";
-            VaultOpenButton.Content = "创建密码库";
-            VaultHelloButton.IsEnabled = false;
-            VaultHelloText.Text = "创建并解锁密码库后可启用";
-            return;
-        }
-
-        if (vault.IsBlocked)
-        {
-            // 阻断态（过新/损坏）与"已锁定"必须区分：前者输密码也没用，指路才是正事。
-            SetVaultStatusTile("Red");
-            VaultStatusText.Text = "密码库不可用（校验失败或版本过新，密码库窗口中有处理指引）";
-            VaultOpenButton.Content = "查看处理方式";
-            VaultHelloButton.IsEnabled = false;
-            VaultHelloText.Text = "请先在密码库窗口中按提示处理这个库文件";
-            return;
-        }
-
-        if (vault.IsUnlocked)
-        {
-            SetVaultStatusTile("Green");
-            VaultStatusText.Text = $"已解锁 · {vault.Data!.Entries.Count} 个条目";
-            VaultOpenButton.Content = "打开密码库";
-            VaultHelloButton.IsEnabled = true;
-            VaultHelloButton.Content = vault.HasHelloBlob ? "关闭" : "启用";
-            VaultHelloText.Text = vault.HasHelloBlob
-                ? "已启用：锁定后仍可用指纹 / PIN 快速解锁（修改主密码后需重新启用）"
-                : "用指纹/PIN 免输主密码（锁定后也可用）";
-        }
-        else
-        {
-            SetVaultStatusTile("Red");
-            VaultStatusText.Text = "已锁定";
-            VaultOpenButton.Content = "打开密码库";
-            // 关闭快速解锁只删 Hello 副本与系统凭据，不需要库密钥 —— 锁定时也放开，
-            // 这样「PIN 丢了 / 想立刻收回指纹解锁」不必先解锁。
-            VaultHelloButton.IsEnabled = vault.HasHelloBlob;
-            VaultHelloButton.Content = vault.HasHelloBlob ? "关闭" : "启用";
-            VaultHelloText.Text = vault.HasHelloBlob
-                ? "已启用 · 锁定时可用指纹 / PIN 解锁；关闭后只能用主密码"
-                : "解锁密码库后即可启用";
-        }
-    }
-
-    /// <summary>状态釉块按库状态着色：未创建琥珀 / 已锁定红 / 已解锁绿（与语义色板同源）。</summary>
-    private void SetVaultStatusTile(string tone)
-    {
-        VaultStatusTile.Style = (Style)Root.Resources[$"RowTile{tone}Style"];
-        VaultStatusIcon.Foreground = (Brush)Root.Resources[$"RowGlyph{tone}Brush"];
-    }
-
-    private void OnOpenVault(object sender, RoutedEventArgs e)
-    {
-        _host.ToggleVault();
-        Dismiss();
-    }
-
-    private async void OnToggleHello(object sender, RoutedEventArgs e)
-    {
-        var vault = _host.Vault;
-        // 关闭方向不需要库密钥（只是删本地副本与系统凭据），只有启用才必须先解锁。
-        var disabling = vault.HasHelloBlob;
-        if (!disabling && !vault.IsUnlocked)
-        {
-            ShowError("请先解锁密码库再启用快速解锁。");
-            return;
-        }
-
-        VaultHelloButton.IsEnabled = false;
-        try
-        {
-            if (vault.HasHelloBlob)
-            {
-                await vault.DisableHelloAsync();
-                _host.Toast.Show("Windows Hello 快速解锁已关闭");
-            }
-            else if (!await vault.EnableHelloAsync())
-            {
-                ShowError("启用快速解锁失败：可能已在系统弹窗中取消。");
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex);
-            ShowError("快速解锁操作失败：" + ex.Message);
-        }
-        finally
-        {
-            RefreshVaultSection();
-        }
-    }
-
-    private void OnVaultLockChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading) return;
-        ApplyAndSave();
-    }
-
-    // ---------------- 浏览器自动填充集成 ----------------
-
-    private void RefreshBrowserIntegrationState()
-    {
-        if (VaultBrowserStatus is null)
-        {
-            return;
-        }
-
-        var enabled = BrowserIntegration.IsEnabled() && _host.Settings.VaultBrowserIntegration;
-        var configuredId = BrowserIntegration.GetConfiguredExtensionId();
-
-        // 回填已关联的 ID：输入框没在编辑中时才覆盖，避免打断正在输入的用户。
-        if (VaultExtIdBox.FocusState == FocusState.Unfocused && !string.IsNullOrEmpty(configuredId))
-        {
-            VaultExtIdBox.Text = configuredId;
-        }
-        else if (VaultExtIdBox.FocusState == FocusState.Unfocused && string.IsNullOrWhiteSpace(VaultExtIdBox.Text))
-        {
-            // 还没关联时按扩展文件夹路径预计算 ID：用户在浏览器里加载的就是这个文件夹，
-            // ID 一致，免去去 chrome://extensions 复制粘贴这一步。
-            var folder = BrowserIntegration.FindExtensionFolder();
-            if (folder != null)
-            {
-                VaultExtIdBox.Text = BrowserIntegration.ComputeUnpackedExtensionId(folder);
-            }
-        }
-
-        VaultBrowserStatus.Text = (enabled, configuredId) switch
-        {
-            (true, not null) => "已启用 · 已关联扩展 ID",
-            (true, null) => "已启用，但尚未关联扩展 ID —— 浏览器扩展将无法连接，填入 ID 后点“启用”重新写入",
-            _ => "未启用",
-        };
-        // 状态驱动显隐：装好之后这页安静下来，引导收起、禁用提到头部；
-        // ID 手填这类兜底路径收进默认折叠的「手动配置」。
-        VaultBrowserGuide.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
-        VaultTopDisableButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        VaultBrowserEnableButton.IsEnabled = !enabled || (!string.IsNullOrWhiteSpace(VaultExtIdBox.Text)
-            && !string.Equals(VaultExtIdBox.Text.Trim(), configuredId, StringComparison.OrdinalIgnoreCase));
-
-        // 浏览器检测行：装了哪个浏览器就显示哪一行。
-        var browsers = BrowserIntegration.DetectBrowsers();
-        VaultChromeRow.Visibility = browsers.Any(b => b.Id == "chrome") ? Visibility.Visible : Visibility.Collapsed;
-        VaultEdgeRow.Visibility = browsers.Any(b => b.Id == "edge") ? Visibility.Visible : Visibility.Collapsed;
-
-        // 最近取用（内存审计，只记 host 与结果）：让"扩展刚才在哪些站点取过凭据"可见。
-        var audit = _host.VaultBridgeAudit;
-        if (enabled && audit.Count > 0)
-        {
-            VaultAuditText.Visibility = Visibility.Visible;
-            VaultAuditText.Text = "最近取用：" + string.Join("；", audit
-                .TakeLast(3)
-                .Reverse()
-                .Select(r => $"{r.AtUtc.ToLocalTime():MM-dd HH:mm} {DescribeAuditRecord(r)}"));
-        }
-        else
-        {
-            VaultAuditText.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private static string DescribeAuditRecord(VaultAuditRecord record) => record.Result switch
-    {
-        VaultAuditResult.Ok => record.Count > 0 ? $"{record.Host}（返回 {record.Count} 条）" : record.Host,
-        VaultAuditResult.VaultLocked => $"{record.Host}（库已锁定，未返回）",
-        VaultAuditResult.RateLimited => "请求过于频繁，已限流",
-        VaultAuditResult.IntegrationDisabled => "集成已关闭，已拒绝",
-        VaultAuditResult.Blocked => $"{record.Host}（库不可用，已拒绝）",
-        VaultAuditResult.NotPaired => $"{record.Host}（未关联，已拒绝）",
-        _ => record.Host,
-    };
-
-    /// <summary>
-    /// 一键安装：写好 NMH 关联（ID 按扩展文件夹路径计算）→ 打开浏览器扩展页 →
-    /// 弹出扩展文件夹，用户把文件夹拖进扩展页即完成，全程无需复制 ID。
-    /// </summary>
-    private async void OnInstallToBrowser(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: string browserId })
-        {
-            return;
-        }
-
-        var folder = BrowserIntegration.FindExtensionFolder();
-        if (folder == null)
-        {
-            ShowError("没有找到扩展文件夹（ext/snapflow-vault）。");
-            return;
-        }
-
-        var id = BrowserIntegration.ComputeUnpackedExtensionId(folder);
-        var error = BrowserIntegration.Enable(id);
-        if (error != null)
-        {
-            ShowError(error);
-            return;
-        }
-
-        _host.Settings.VaultBrowserIntegration = true;
-        ApplyAndSave();
-        RefreshBrowserIntegrationState();
-
-        var target = browserId switch
-        {
-            "edge" => BrowserIntegration.DetectBrowsers().FirstOrDefault(b => b.Id == "edge"),
-            _ => BrowserIntegration.DetectBrowsers().FirstOrDefault(b => b.Id == "chrome"),
-        };
-        if (target == null)
-        {
-            ShowError("没有找到这个浏览器，可能未安装。");
-            return;
-        }
-
-        try
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target.ExePath, target.ExtensionsUrl)
-            {
-                UseShellExecute = true,
-            });
-            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{folder}\"");
-        }
-        catch (Exception ex)
-        {
-            ShowError("无法启动浏览器：" + ex.Message);
-            return;
-        }
-
-        await ShowSettingsInfoAsync(
-            "最后一步：把文件夹拖进扩展页",
-            "① 浏览器已打开扩展管理页，资源管理器已弹出并选中 snapflow-vault 文件夹\n"
-            + "② 如果提示需要「开发者模式」，点允许即可\n"
-            + "③ 把这个文件夹拖进扩展页，安装就完成了\n\n"
-            + "装好后从浏览器工具栏的 SnapFlow 图标取用密码：当前站点一键填充、生成强密码；首次连接时桌面端会弹确认。");
-    }
-
-    /// <summary>设置页内的提示对话框（与 PasswordWindow 的 ShowAppConfirmAsync 同观感）。</summary>
-    private async Task ShowSettingsInfoAsync(string title, string message)
-    {
-        var dialog = new ContentDialog
-        {
-            Title = title,
-            Content = new TextBlock
-            {
-                Text = message,
-                TextWrapping = TextWrapping.Wrap,
-                FontSize = 12.5,
-                LineHeight = 20,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-            },
-            CloseButtonText = "知道了",
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = Content.XamlRoot,
-        };
-        dialog.Glassify();
-        await dialog.ShowAsync();
-    }
-
-    /// <summary>手动配置面板的展开/收起（原来由 Expander 承担，现在自己管）。</summary>
-    private void OnToggleVaultAdvanced(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var show = VaultAdvancedPanel.Visibility != Visibility.Visible;
-            VaultAdvancedPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            VaultAdvancedChevron.Glyph = show ? "\uE70E" : "\uE70D";
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"切换手动配置面板失败：{ex.Message}");
-        }
+        return error == null;
     }
 
     /// <summary>
@@ -1052,280 +571,10 @@ public sealed partial class SettingsWindow : Window
         return null;
     }
 
-    /// <summary>按扩展文件夹路径算出 ID 并填入，替代手工复制。</summary>
-    private void OnVaultDetectExtensionId(object sender, RoutedEventArgs e)
-    {
-        var folder = BrowserIntegration.FindExtensionFolder();
-        if (folder == null)
-        {
-            ShowError("没有找到扩展文件夹（ext/snapflow-vault）。如果你把扩展复制到了别处加载，请仍从 chrome://extensions 复制 ID 粘进来。");
-            return;
-        }
-
-        VaultExtIdBox.Text = BrowserIntegration.ComputeUnpackedExtensionId(folder);
-        RefreshBrowserIntegrationState();
-        _host.Toast.Show("已按扩展文件夹路径算出 ID 并填入");
-    }
-
-    /// <summary>在资源管理器中打开扩展文件夹，省去在仓库里翻找。</summary>
-    private void OnVaultOpenExtensionFolder(object sender, RoutedEventArgs e)
-    {
-        var folder = BrowserIntegration.FindExtensionFolder();
-        if (folder == null)
-        {
-            ShowError("没有找到扩展文件夹（ext/snapflow-vault）。");
-            return;
-        }
-
-        System.Diagnostics.Process.Start("explorer.exe", folder);
-    }
-
-    /// <summary>兼容粘贴完整 chrome-extension:// 链接或带空白的 ID。</summary>
-    private static string NormalizeExtensionId(string input)
-    {
-        var id = input.Trim();
-        const string prefix = "chrome-extension://";
-        if (id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            id = id[prefix.Length..];
-        }
-
-        return id.TrimEnd('/').Trim();
-    }
-
-    private void OnVaultBrowserEnable(object sender, RoutedEventArgs e)
-    {
-        var extensionId = NormalizeExtensionId(VaultExtIdBox.Text);
-
-        // Chromium 扩展 ID 是 32 个小写字母 a–p；空或格式不对都直接拦下，避免悄悄写入连不上的清单。
-        if (extensionId.Length == 0)
-        {
-            ShowError("请先在 chrome://extensions 复制扩展 ID 并填入。");
-            return;
-        }
-
-        if (extensionId.Length != 32 || !extensionId.All(c => c is >= 'a' and <= 'p'))
-        {
-            ShowError("扩展 ID 格式不正确：应为 32 位小写字母（a–p），可在 chrome://extensions 的扩展详情中复制。");
-            return;
-        }
-
-        var error = BrowserIntegration.Enable(extensionId);
-        if (error != null)
-        {
-            ShowError(error);
-            return;
-        }
-
-        VaultExtIdBox.Text = extensionId;
-        _host.Settings.VaultBrowserIntegration = true;
-        ApplyAndSave();
-        RefreshBrowserIntegrationState();
-        _host.Toast.Show("浏览器集成已启用（扩展首次连接时会请求确认）");
-    }
-
-    private void OnVaultBrowserDisable(object sender, RoutedEventArgs e)
-    {
-        BrowserIntegration.Disable();
-        _host.Settings.VaultBrowserIntegration = false;
-        ApplyAndSave();
-        RefreshBrowserIntegrationState();
-        _host.Toast.Show("浏览器集成已禁用");
-    }
-
-    // 密钥与端点的实时状态徽标：PasswordBox 看不出是否已配置，端点写错也只在点“测试连接”时才暴露。
-    private void UpdateAiBadges()
-    {
-        if (AiKeyBadge is null) return;
-
-        var hasKey = !string.IsNullOrWhiteSpace(AiKeyBox.Password);
-        AiKeyBadge.Text = hasKey ? "已配置" : "未配置";
-        AiKeyBadge.Foreground = hasKey
-            ? (Brush)Application.Current.Resources["SnapFlowSuccessBrush"]
-            : (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"];
-
-        // 端点留空走默认值（TryResolveApiBase 内部兜底），只有真的填错了才标红。
-        if (AiVisionService.TryResolveApiBase(AiUrlBox.Text, out _, out _))
-        {
-            AiUrlBadge.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            AiUrlBadge.Text = "地址无效";
-            AiUrlBadge.Foreground = (Brush)Application.Current.Resources["SnapFlowDangerBrush"];
-            AiUrlBadge.Visibility = Visibility.Visible;
-        }
-    }
-
-    private void OnResetAiPrompt(object sender, RoutedEventArgs e)
-    {
-        // 触发 AiPromptBox.TextChanged → OnAiSettingChanged 完成落盘，这里只改值。
-        AiPromptBox.Text = AppSettings.DefaultAiPrompt;
-    }
-
-    private void UpdateOsdPreviewPosition()
-    {
-        if (OsdPreviewHost == null)
-        {
-            return;
-        }
-
-        // 缺口形卡片两侧留白对称，摆在预览区正中
-        OsdPreviewHost.HorizontalAlignment = HorizontalAlignment.Center;
-        OsdPreviewHost.Margin = new Thickness(16, 0, 16, 0);
-        _osdPreviewSignature = string.Empty;
-        RefreshOsdPreview();
-    }
-
-    /// <summary>预览只在 OSD 面板可见时按秒刷新，离开面板即停表，不做无意义重绘。</summary>
-    private void StartOsdPreview()
-    {
-        RefreshOsdPreview();
-        _osdPreviewTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
-        _osdPreviewTimer.Tick -= OnOsdPreviewTick;
-        _osdPreviewTimer.Tick += OnOsdPreviewTick;
-        _osdPreviewTimer.Start();
-    }
-
-    private void StopOsdPreview() => _osdPreviewTimer?.Stop();
-
-    private void OnOsdPreviewTick(object? sender, object e) => RefreshOsdPreview();
-
-    /// <summary>
-    /// 用桌面悬浮窗真正在用的渲染器出图：先按预览区宽度反推合适缩放，
-    /// 再渲染稳定态位图并解码给 Image。数值签名不变时直接跳过，避免每秒空转。
-    /// </summary>
-    private async void RefreshOsdPreview()
-    {
-        if (_osdPreviewRendering || OsdPreviewStage == null || OsdPreviewImage == null)
-        {
-            return;
-        }
-
-        double availableDip = OsdPreviewStage.ActualWidth - OsdPreviewHost.Margin.Left - OsdPreviewHost.Margin.Right;
-        if (availableDip < 80 || OsdPreviewStage.XamlRoot is not { } root)
-        {
-            return;
-        }
-
-        var metrics = _host.CurrentMetrics is { } live ? OsdRenderer.Metrics.From(live) : OsdPreviewRenderer.Demo;
-        double raster = root.RasterizationScale > 0 ? root.RasterizationScale : 1.0;
-
-        float natural = OsdPreviewRenderer.NaturalWidth(metrics);
-        if (natural <= 1f)
-        {
-            return;
-        }
-
-        // 预览最多按 1:1 呈现（再放大就不是「实际大小」了）
-        float scale = Math.Clamp((float)(availableDip * raster / natural), 0.35f, 1f);
-        string signature = string.Create(CultureInfo.InvariantCulture,
-            $"{metrics.Gpu:0}|{metrics.Cpu:0}|{metrics.Ram:0}|{metrics.Temp:0}|{metrics.VramGb:0.0}|" +
-            $"{metrics.Ghz:0.00}|{metrics.Down:0}|{metrics.Up:0}|{metrics.Fps:0}|{metrics.FpsMeasured}|{scale:0.000}");
-        if (string.Equals(signature, _osdPreviewSignature, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        _osdPreviewRendering = true;
-        try
-        {
-            var bitmap = OsdPreviewRenderer.Render(scale, metrics);
-            if (bitmap is not { } bmp)
-            {
-                return;
-            }
-
-            OsdPreviewImage.Source = await ImageBytes.PngToBitmapAsync(bmp.Png);
-            OsdPreviewImage.Width = bmp.Width / raster;
-            OsdPreviewImage.Height = bmp.Height / raster;
-
-            // 舞台高度跟着图片走（含阴影留白），不留下与内容无关的大片空黑
-            double stageHeight = Math.Round(bmp.Height / raster) + 4;
-            if (Math.Abs(OsdPreviewStage.Height - stageHeight) > 0.5)
-            {
-                OsdPreviewStage.Height = stageHeight;
-            }
-
-            _osdPreviewSignature = signature;
-
-            OsdPreviewHint.Text = "常态为紧凑态，鼠标悬停才展开为详细版；"
-                + (_host.CurrentMetrics is null
-                    ? "当前未开启屏幕性能悬浮窗，预览使用示例数据"
-                    : metrics.FpsMeasured
-                        ? "预览由桌面悬浮窗的真实渲染器生成，数值与实机同步"
-                        : string.Create(CultureInfo.InvariantCulture,
-                            $"预览由桌面悬浮窗的真实渲染器生成；当前环境读不到合成器帧计数，帧率格显示刷新率 {metrics.RefreshHz:0}Hz"));
-        }
-        catch (Exception ex)
-        {
-            Log.Info("OSD preview failed: " + ex.Message);
-        }
-        finally
-        {
-            _osdPreviewRendering = false;
-        }
-    }
-
-    private void OnOsdDisplayChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loading)
-        {
-            ApplyAndSave();
-        }
-    }
-
-    private void OnMultiMonitorModeChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_loading)
-        {
-            ApplyAndSave();
-        }
-    }
-
     private void ShowError(string? error)
     {
         ErrorBar.Message = error ?? "";
         ErrorBar.IsOpen = !string.IsNullOrEmpty(error);
-    }
-
-    private static bool IsModifier(VirtualKey key)
-    {
-        return key is VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl
-            or VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift
-            or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu
-            or VirtualKey.LeftWindows or VirtualKey.RightWindows;
-    }
-
-    private static uint CurrentModifiers()
-    {
-        uint mods = 0;
-        if (Down(VirtualKey.Control) || Down(VirtualKey.LeftControl) || Down(VirtualKey.RightControl))
-        {
-            mods |= HotkeyGesture.ModControl;
-        }
-
-        if (Down(VirtualKey.Menu) || Down(VirtualKey.LeftMenu) || Down(VirtualKey.RightMenu))
-        {
-            mods |= HotkeyGesture.ModAlt;
-        }
-
-        if (Down(VirtualKey.Shift) || Down(VirtualKey.LeftShift) || Down(VirtualKey.RightShift))
-        {
-            mods |= HotkeyGesture.ModShift;
-        }
-
-        if (Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows))
-        {
-            mods |= HotkeyGesture.ModWin;
-        }
-
-        return mods;
-    }
-
-    private static bool Down(VirtualKey key)
-    {
-        return InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
     }
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -1337,11 +586,10 @@ public sealed partial class SettingsWindow : Window
 
         var panels = new (string Tag, ScrollViewer Panel)[]
         {
-            ("Hotkeys", PanelHotkeys),
             ("General", PanelGeneral),
+            ("Hotkeys", PanelHotkeys),
             ("Clipboard", PanelClipboard),
             ("Osd", PanelOsd),
-            ("Ai", PanelAi),
             ("Vault", PanelVault),
             ("About", PanelAbout),
         };
@@ -1544,67 +792,4 @@ public sealed partial class SettingsWindow : Window
 
     private static string Shorten(string text, int max)
         => text.Length <= max ? text : text[..(max - 1)] + "…";
-
-    private async void OnTestAiConnection(object sender, RoutedEventArgs e)
-    {
-        var url = string.IsNullOrWhiteSpace(AiUrlBox.Text) ? AppSettings.DefaultAiApiUrl : AiUrlBox.Text.Trim();
-        var key = AiKeyBox.Password.Trim();
-        var model = string.IsNullOrWhiteSpace(AiModelBox.Text) ? AppSettings.DefaultAiModel : AiModelBox.Text.Trim();
-
-        AiTestButton.IsEnabled = false;
-        AiTestProgress.Visibility = Visibility.Visible;
-        AiTestProgress.IsActive = true;
-        AiTestStatusText.Text = "正在连通握手...";
-        AiTestStatusText.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
-
-        try
-        {
-            // 与 AiVisionService 同一份端点校验规则（绝对地址 + http 仅放行回环），不再各自维护一份。
-            if (!AiVisionService.TryResolveApiBase(AiUrlBox.Text, out var baseUri, out var urlError))
-            {
-                AiTestStatusText.Text = "✕ " + urlError;
-                AiTestStatusText.Foreground = (Brush)Application.Current.Resources["SnapFlowDangerBrush"];
-                return;
-            }
-
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-            if (!string.IsNullOrEmpty(key))
-            {
-                client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
-            }
-
-            // 用户可能直接粘贴了完整 chat 地址：先剥掉 /chat/completions 再拼 /models。
-            const string ChatSuffix = "/chat/completions";
-            var baseText = baseUri.AbsoluteUri;
-            if (baseText.EndsWith(ChatSuffix, StringComparison.OrdinalIgnoreCase))
-            {
-                baseText = baseText[..^ChatSuffix.Length];
-            }
-
-            var resp = await client.GetAsync(baseText + "/models");
-            sw.Stop();
-            if (resp.IsSuccessStatusCode)
-            {
-                AiTestStatusText.Text = $"✓ 连通正常 ({sw.ElapsedMilliseconds}ms，端点握手成功)";
-                AiTestStatusText.Foreground = (Brush)Application.Current.Resources["SnapFlowSuccessBrush"];
-            }
-            else
-            {
-                AiTestStatusText.Text = $"✕ 响应异常: {(int)resp.StatusCode} {resp.ReasonPhrase}（部分网关不提供 /models，此失败不代表视觉请求不可用）";
-                AiTestStatusText.Foreground = (Brush)Application.Current.Resources["SnapFlowDangerBrush"];
-            }
-        }
-        catch (Exception ex)
-        {
-            AiTestStatusText.Text = $"✕ 连接失败: {ex.Message}（部分网关不提供 /models，此失败不代表视觉请求不可用）";
-            AiTestStatusText.Foreground = (Brush)Application.Current.Resources["SnapFlowDangerBrush"];
-        }
-        finally
-        {
-            AiTestButton.IsEnabled = true;
-            AiTestProgress.IsActive = false;
-            AiTestProgress.Visibility = Visibility.Collapsed;
-        }
-    }
 }

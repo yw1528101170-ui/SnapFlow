@@ -239,11 +239,6 @@
                         <FontIcon Glyph="&#xE8C1;"/>
                     </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
-                <MenuFlyoutItem Text="AI 视觉分析" Click="OnAiVision">
-                    <MenuFlyoutItem.Icon>
-                        <FontIcon Glyph="&#xE946;"/>
-                    </MenuFlyoutItem.Icon>
-                </MenuFlyoutItem>
                 <MenuFlyoutItem Text="吸管拾色 (C)" Click="OnPickColor">
                     <MenuFlyoutItem.Icon>
                         <FontIcon Glyph="&#xEF3C;"/>
@@ -254,7 +249,7 @@
                         <FontIcon Glyph="&#xE777;"/>
                     </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
-                <MenuFlyoutItem Text="幽灵穿透模式 (F3 / G)" Click="OnToggleGhost">
+                <MenuFlyoutItem Text="鼠标穿透（不挡点击） (F3 / G)" Click="OnToggleGhost">
                     <MenuFlyoutItem.Icon>
                         <FontIcon Glyph="&#xE727;"/>
                     </MenuFlyoutItem.Icon>
@@ -367,7 +362,7 @@
                     <Ellipse Fill="{ThemeResource SnapFlowAccentBrush}" Width="8" Height="8" Opacity="0.28"/>
                     <Ellipse x:Name="GhostDot" Fill="{ThemeResource SnapFlowAccentBrush}" Width="5.5" Height="5.5"/>
                 </Grid>
-                <TextBlock Text="穿透中 · 托盘可恢复" FontSize="10.5" FontWeight="SemiBold"
+                <TextBlock Text="鼠标穿透中 · 点托盘图标恢复" FontSize="10.5" FontWeight="SemiBold"
                            Foreground="{ThemeResource PinToolGlyphBrush}"
                            FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"/>
             </StackPanel>
@@ -425,9 +420,6 @@
                         <Button x:Name="OcrBtn" Style="{StaticResource PinToolButton}" Click="OnOcr" ToolTipService.ToolTip="提取文字 (OCR)">
                             <FontIcon Glyph="&#xE8C1;" FontSize="11.5" Foreground="{ThemeResource PinToolGlyphBrush}"/>
                         </Button>
-                        <Button x:Name="AiBtn" Style="{StaticResource PinToolButton}" Click="OnAiVision" ToolTipService.ToolTip="AI 视觉分析">
-                            <FontIcon Glyph="&#xE946;" FontSize="11.5" Foreground="{ThemeResource SnapFlowAccentBrush}"/>
-                        </Button>
                         <Button x:Name="PickColorBtn" Style="{StaticResource PinToolButton}" Click="OnPickColor" ToolTipService.ToolTip="吸管拾色 (C)">
                             <FontIcon Glyph="&#xEF3C;" FontSize="11.5" Foreground="{ThemeResource PinToolGlyphBrush}"/>
                         </Button>
@@ -446,9 +438,9 @@
                     <Border x:Name="ToolDivider" Width="1" Height="13" VerticalAlignment="Center" Margin="4,0"
                             Background="{ThemeResource PinDividerBrush}"/>
 
-                    <!-- 幽灵穿透 -->
+                    <!-- 鼠标穿透 -->
                     <Button x:Name="GhostBtn" Style="{StaticResource PinToolButton}" Click="OnToggleGhost"
-                            ToolTipService.ToolTip="幽灵穿透模式 (F3 / G) — 鼠标点击完全穿透贴图">
+                            ToolTipService.ToolTip="鼠标穿透（不挡点击） (F3 / G)">
                         <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <Canvas Width="18" Height="18">
                                 <Path Data="M 9,2.5 C 5.5,2.5 3.5,5.5 3.5,9 V 15.5 L 5.5,14 L 7.5,15.5 L 9.5,14 L 11.5,15.5 L 13.5,14 L 14.5,15.5 V 9 C 14.5,5.5 12.5,2.5 9,2.5 Z"

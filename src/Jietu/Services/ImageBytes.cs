@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -22,7 +23,6 @@ internal sealed class PickedShot
     public bool LongCapture { get; init; }
     public bool Translate { get; init; }
     public bool Share { get; init; }
-    public bool AiVision { get; init; }
     public int ScreenX { get; init; }
     public int ScreenY { get; init; }
 }
@@ -470,6 +470,26 @@ internal static class ImageBytes
             }
         }
 
+        return false;
+    }
+
+    public static bool TryReadPngSize(byte[] data, out int width, out int height)
+    {
+        // PNG header: 8-byte signature + 4-byte IHDR length + "IHDR" (4 bytes) + width (4 BE) + height (4 BE)
+        if (data.Length >= 24
+            && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47
+            && data[12] == (byte)'I' && data[13] == (byte)'H' && data[14] == (byte)'D' && data[15] == (byte)'R')
+        {
+            width = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(16, 4));
+            height = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(20, 4));
+            if (width > 0 && height > 0)
+            {
+                return true;
+            }
+        }
+
+        width = 0;
+        height = 0;
         return false;
     }
 

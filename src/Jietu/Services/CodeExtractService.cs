@@ -5,10 +5,73 @@ namespace Jietu;
 
 public readonly record struct CodeExtractResult(string Code, string Language, string Markdown);
 
-public static class CodeExtractService
+public static partial class CodeExtractService
 {
-    private static readonly Regex LineNumberRegex = new(@"^\s*\d{1,5}\s*[:|│]\s*", RegexOptions.Compiled);
-    private static readonly Regex NumberPrefixRegex = new(@"^\s*\d{1,4}\s{2,}", RegexOptions.Compiled);
+    [GeneratedRegex(@"^\s*\d{1,5}\s*[:|│]\s*")]
+    private static partial Regex LineNumberRegex();
+
+    [GeneratedRegex(@"^\s*\d{1,4}\s{2,}")]
+    private static partial Regex NumberPrefixRegex();
+
+    [GeneratedRegex(@"\b(public|private|internal|protected)\s+(class|sealed|record|struct|enum|interface)\b")]
+    private static partial Regex CSharpTypeDeclRegex();
+
+    [GeneratedRegex(@"\b(async\s+Task|Task<|int\s+|string\s+|bool\s+|var\s+)\b")]
+    private static partial Regex CSharpKeywordRegex();
+
+    [GeneratedRegex(@"\bdef\s+\w+\s*\(")]
+    private static partial Regex PythonDefRegex();
+
+    [GeneratedRegex(@"\b(elif|import|from|self\.|lambda)\b")]
+    private static partial Regex PythonKeywordRegex();
+
+    [GeneratedRegex(@"\b(None|True|False)\b")]
+    private static partial Regex PythonLiteralRegex();
+
+    [GeneratedRegex(@"\b(const|let|var)\s+\w+\s*=")]
+    private static partial Regex JsVarDeclRegex();
+
+    [GeneratedRegex(@"\bconsole\.(log|error|warn)\(")]
+    private static partial Regex JsConsoleRegex();
+
+    [GeneratedRegex(@"\bfunction\s+\w+\s*\(")]
+    private static partial Regex JsFunctionRegex();
+
+    [GeneratedRegex(@"\b(interface|type)\s+\w+\s*[{=]")]
+    private static partial Regex TsTypeDeclRegex();
+
+    [GeneratedRegex(@":\s*(string|number|boolean|any|void)\b")]
+    private static partial Regex TsAnnotationRegex();
+
+    [GeneratedRegex(@"\bfn\s+\w+\s*\(")]
+    private static partial Regex RustFnRegex();
+
+    [GeneratedRegex(@"\blet\s+mut\s+")]
+    private static partial Regex RustLetMutRegex();
+
+    [GeneratedRegex(@"\b(pub\s+struct|impl\s+|match\s+)")]
+    private static partial Regex RustKeywordRegex();
+
+    [GeneratedRegex(@"\bfunc\s+\w+\s*\(")]
+    private static partial Regex GoFuncRegex();
+
+    [GeneratedRegex(@"\b(SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+.+\s+SET|DELETE\s+FROM|CREATE\s+TABLE)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SqlStmtRegex();
+
+    [GeneratedRegex(@"\b(WHERE|GROUP\s+BY|ORDER\s+BY|LEFT\s+JOIN|INNER\s+JOIN)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SqlClauseRegex();
+
+    [GeneratedRegex(@"\b(margin|padding|display|background|border|font-size|justify-content)\s*:\s*")]
+    private static partial Regex CssPropRegex();
+
+    [GeneratedRegex(@"\b(Get-|Set-|New-|Remove-|Write-Host|Invoke-)\w+")]
+    private static partial Regex PowerShellVerbRegex();
+
+    [GeneratedRegex(@"\$\w+\s*=")]
+    private static partial Regex PowerShellVarRegex();
+
+    [GeneratedRegex(@"\b(sudo|chmod|chown|grep|cat|echo)\s+")]
+    private static partial Regex ShellCmdRegex();
 
     public static CodeExtractResult Process(string rawText)
     {
@@ -36,7 +99,7 @@ public static class CodeExtractService
         {
             if (string.IsNullOrWhiteSpace(l)) continue;
             totalNonEmpty++;
-            if (LineNumberRegex.IsMatch(l) || NumberPrefixRegex.IsMatch(l))
+            if (LineNumberRegex().IsMatch(l) || NumberPrefixRegex().IsMatch(l))
             {
                 withLineNumber++;
             }
@@ -51,8 +114,8 @@ public static class CodeExtractService
             // 1. 去除行号
             if (stripLineNumbers)
             {
-                line = LineNumberRegex.Replace(line, "");
-                line = NumberPrefixRegex.Replace(line, "");
+                line = LineNumberRegex().Replace(line, "");
+                line = NumberPrefixRegex().Replace(line, "");
             }
 
             // 2. 常见 OCR 全角与畸变字符清洗
@@ -63,7 +126,6 @@ public static class CodeExtractService
                 .Replace("’", "'")
                 .Replace("—>", "->")
                 .Replace("一>", "->")
-                .Replace("=>", "=>")
                 .Replace("；", ";")
                 .Replace("：", ":")
                 .Replace("（", "(")
@@ -135,51 +197,51 @@ public static class CodeExtractService
         if (code.Contains("using System")) scores["csharp"] += 10;
         if (code.Contains("namespace ")) scores["csharp"] += 8;
         if (code.Contains("Console.WriteLine")) scores["csharp"] += 8;
-        if (Regex.IsMatch(code, @"\b(public|private|internal|protected)\s+(class|sealed|record|struct|enum|interface)\b")) scores["csharp"] += 6;
-        if (Regex.IsMatch(code, @"\b(async\s+Task|Task<|int\s+|string\s+|bool\s+|var\s+)\b")) scores["csharp"] += 3;
+        if (CSharpTypeDeclRegex().IsMatch(code)) scores["csharp"] += 6;
+        if (CSharpKeywordRegex().IsMatch(code)) scores["csharp"] += 3;
         if (code.Contains("=>")) scores["csharp"] += 2;
 
         // Python
-        if (Regex.IsMatch(code, @"\bdef\s+\w+\s*\(")) scores["python"] += 8;
+        if (PythonDefRegex().IsMatch(code)) scores["python"] += 8;
         if (code.Contains("__name__ == '__main__'") || code.Contains("__name__ == \"__main__\"")) scores["python"] += 10;
-        if (Regex.IsMatch(code, @"\b(elif|import|from|self\.|lambda)\b")) scores["python"] += 3;
+        if (PythonKeywordRegex().IsMatch(code)) scores["python"] += 3;
         if (code.Contains("print(")) scores["python"] += 3;
-        if (Regex.IsMatch(code, @"\b(None|True|False)\b")) scores["python"] += 3;
+        if (PythonLiteralRegex().IsMatch(code)) scores["python"] += 3;
 
         // TypeScript / JavaScript
-        if (Regex.IsMatch(code, @"\b(const|let|var)\s+\w+\s*=")) { scores["javascript"] += 2; scores["typescript"] += 2; }
-        if (Regex.IsMatch(code, @"\bconsole\.(log|error|warn)\(")) { scores["javascript"] += 4; scores["typescript"] += 4; }
-        if (Regex.IsMatch(code, @"\bfunction\s+\w+\s*\(")) { scores["javascript"] += 3; scores["typescript"] += 3; }
-        if (Regex.IsMatch(code, @"\b(interface|type)\s+\w+\s*[{=]")) scores["typescript"] += 7;
-        if (Regex.IsMatch(code, @":\s*(string|number|boolean|any|void)\b")) scores["typescript"] += 5;
+        if (JsVarDeclRegex().IsMatch(code)) { scores["javascript"] += 2; scores["typescript"] += 2; }
+        if (JsConsoleRegex().IsMatch(code)) { scores["javascript"] += 4; scores["typescript"] += 4; }
+        if (JsFunctionRegex().IsMatch(code)) { scores["javascript"] += 3; scores["typescript"] += 3; }
+        if (TsTypeDeclRegex().IsMatch(code)) scores["typescript"] += 7;
+        if (TsAnnotationRegex().IsMatch(code)) scores["typescript"] += 5;
         if (code.Contains("export default ") || code.Contains("export const ")) { scores["typescript"] += 3; scores["javascript"] += 2; }
 
         // Rust
-        if (Regex.IsMatch(code, @"\bfn\s+\w+\s*\(")) scores["rust"] += 7;
+        if (RustFnRegex().IsMatch(code)) scores["rust"] += 7;
         if (code.Contains("println!")) scores["rust"] += 8;
-        if (Regex.IsMatch(code, @"\blet\s+mut\s+")) scores["rust"] += 8;
-        if (Regex.IsMatch(code, @"\b(pub\s+struct|impl\s+|match\s+)")) scores["rust"] += 6;
+        if (RustLetMutRegex().IsMatch(code)) scores["rust"] += 8;
+        if (RustKeywordRegex().IsMatch(code)) scores["rust"] += 6;
 
         // Go
-        if (Regex.IsMatch(code, @"\bfunc\s+\w+\s*\(")) scores["go"] += 7;
+        if (GoFuncRegex().IsMatch(code)) scores["go"] += 7;
         if (code.Contains("package main") || code.Contains("package ")) scores["go"] += 7;
         if (code.Contains("fmt.Println") || code.Contains("fmt.Printf")) scores["go"] += 8;
         if (code.Contains(":=")) scores["go"] += 4;
 
         // SQL
-        if (Regex.IsMatch(code, @"\b(SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+.+\s+SET|DELETE\s+FROM|CREATE\s+TABLE)\b", RegexOptions.IgnoreCase)) scores["sql"] += 12;
-        if (Regex.IsMatch(code, @"\b(WHERE|GROUP\s+BY|ORDER\s+BY|LEFT\s+JOIN|INNER\s+JOIN)\b", RegexOptions.IgnoreCase)) scores["sql"] += 4;
+        if (SqlStmtRegex().IsMatch(code)) scores["sql"] += 12;
+        if (SqlClauseRegex().IsMatch(code)) scores["sql"] += 4;
 
         // CSS
-        if (Regex.IsMatch(code, @"\b(margin|padding|display|background|border|font-size|justify-content)\s*:\s*")) scores["css"] += 8;
+        if (CssPropRegex().IsMatch(code)) scores["css"] += 8;
 
         // PowerShell
-        if (Regex.IsMatch(code, @"\b(Get-|Set-|New-|Remove-|Write-Host|Invoke-)\w+")) scores["powershell"] += 8;
-        if (Regex.IsMatch(code, @"\$\w+\s*=")) scores["powershell"] += 2;
+        if (PowerShellVerbRegex().IsMatch(code)) scores["powershell"] += 8;
+        if (PowerShellVarRegex().IsMatch(code)) scores["powershell"] += 2;
 
         // Shell
         if (code.StartsWith("#!/bin/bash") || code.StartsWith("#!/bin/sh")) scores["shell"] += 10;
-        if (Regex.IsMatch(code, @"\b(sudo|chmod|chown|grep|cat|echo)\s+")) scores["shell"] += 4;
+        if (ShellCmdRegex().IsMatch(code)) scores["shell"] += 4;
 
         var best = scores.OrderByDescending(kv => kv.Value).First();
         return best.Value >= 4 ? best.Key : "text";

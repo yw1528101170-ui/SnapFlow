@@ -76,7 +76,6 @@ public sealed partial class OverlayWindow : Window
     private bool _longCapture;
     private bool _translateRequested;
     private bool _shareRequested;
-    private bool _aiVisionRequested;
     private BarcodeResult? _detectedBarcode;
     private CancellationTokenSource? _barcodeCts;
     private string _selectedEmoji = "😊";
@@ -227,7 +226,6 @@ public sealed partial class OverlayWindow : Window
             CloseText(false);
             Toolbar.Visibility = Visibility.Collapsed;
             BarcodeCard.Visibility = Visibility.Collapsed;
-            _aiVisionRequested = false;
             _detectedBarcode = null;
             _barcodeCts?.Cancel();
             Loupe.Visibility = Visibility.Collapsed;
@@ -326,6 +324,7 @@ public sealed partial class OverlayWindow : Window
             if (_textInput != null)
             {
                 CloseText(false);
+                _rightDiscard = true;
                 return;
             }
 
@@ -428,7 +427,6 @@ public sealed partial class OverlayWindow : Window
             _locked = false;
             Toolbar.Visibility = Visibility.Collapsed;
             BarcodeCard.Visibility = Visibility.Collapsed;
-            _aiVisionRequested = false;
             _detectedBarcode = null;
             _barcodeCts?.Cancel();
             CloseText(false);
@@ -1209,14 +1207,31 @@ public sealed partial class OverlayWindow : Window
 
     private void OnRect(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Rectangle, RectButton);
     private void OnEllipse(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Ellipse, EllipseButton);
-    private void OnEmoji(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Emoji, EmojiButton);
+    private void OnEmoji(object sender, RoutedEventArgs e) => ToggleSecondaryTool(AnnotateKind.Emoji);
     private void OnArrow(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Arrow, ArrowButton);
     private void OnPen(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Pen, PenButton);
     private void OnMosaic(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Mosaic, MosaicButton);
     private void OnText(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Text, TextButton);
-    private void OnNumber(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Number, NumberButton);
-    private void OnHighlighter(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Highlighter, HighlighterButton);
-    private void OnSpotlight(object sender, RoutedEventArgs e) => ChooseTool(AnnotateKind.Spotlight, SpotlightButton);
+    private void OnNumber(object sender, RoutedEventArgs e) => ToggleSecondaryTool(AnnotateKind.Number);
+    private void OnHighlighter(object sender, RoutedEventArgs e) => ToggleSecondaryTool(AnnotateKind.Highlighter);
+    private void OnSpotlight(object sender, RoutedEventArgs e) => ToggleSecondaryTool(AnnotateKind.Spotlight);
+
+    private void OnAnnotateMoreClick(object sender, RoutedEventArgs e)
+    {
+        _toolSync = true;
+        AnnotateMoreButton.IsChecked = IsSecondaryTool(_tool);
+        _toolSync = false;
+        FlyoutBase.ShowAttachedFlyout(AnnotateMoreButton);
+    }
+
+    private void ToggleSecondaryTool(AnnotateKind kind)
+    {
+        _tool = _tool == kind ? null : kind;
+        PaintTools();
+    }
+
+    private static bool IsSecondaryTool(AnnotateKind? kind)
+        => kind is AnnotateKind.Highlighter or AnnotateKind.Spotlight or AnnotateKind.Number or AnnotateKind.Emoji;
 
     private void OnSelectEmoji(object sender, RoutedEventArgs e)
     {
@@ -1239,7 +1254,7 @@ public sealed partial class OverlayWindow : Window
         if (button.IsChecked == true)
         {
             _tool = kind;
-            foreach (var other in new[] { RectButton, EllipseButton, EmojiButton, ArrowButton, PenButton, HighlighterButton, SpotlightButton, MosaicButton, TextButton, NumberButton })
+            foreach (var other in new[] { RectButton, EllipseButton, ArrowButton, PenButton, MosaicButton, TextButton })
             {
                 if (other != null && !ReferenceEquals(other, button))
                 {
@@ -1260,14 +1275,25 @@ public sealed partial class OverlayWindow : Window
     {
         PaintTool(RectButton, AnnotateKind.Rectangle);
         PaintTool(EllipseButton, AnnotateKind.Ellipse);
-        if (EmojiButton != null) PaintTool(EmojiButton, AnnotateKind.Emoji);
         PaintTool(ArrowButton, AnnotateKind.Arrow);
         PaintTool(PenButton, AnnotateKind.Pen);
-        if (HighlighterButton != null) PaintTool(HighlighterButton, AnnotateKind.Highlighter);
-        if (SpotlightButton != null) PaintTool(SpotlightButton, AnnotateKind.Spotlight);
         PaintTool(MosaicButton, AnnotateKind.Mosaic);
         PaintTool(TextButton, AnnotateKind.Text);
-        if (NumberButton != null) PaintTool(NumberButton, AnnotateKind.Number);
+
+        var secondaryOn = IsSecondaryTool(_tool);
+        if (AnnotateMoreButton != null)
+        {
+            _toolSync = true;
+            AnnotateMoreButton.IsChecked = secondaryOn;
+            _toolSync = false;
+            TintGlyph(AnnotateMoreButton, secondaryOn ? _glyphOnBrush : _glyphOffBrush);
+        }
+
+        if (HighlighterMenuItem != null) HighlighterMenuItem.IsChecked = _tool == AnnotateKind.Highlighter;
+        if (SpotlightMenuItem != null) SpotlightMenuItem.IsChecked = _tool == AnnotateKind.Spotlight;
+        if (NumberMenuItem != null) NumberMenuItem.IsChecked = _tool == AnnotateKind.Number;
+        if (EmojiMenuItem != null) EmojiMenuItem.IsChecked = _tool == AnnotateKind.Emoji;
+
         UpdateStyle();
     }
 
@@ -1788,9 +1814,16 @@ public sealed partial class OverlayWindow : Window
             return false;
         }
 
-        var px = _loupePixelX;
-        var py = _loupePixelY;
-        if (px < 0 || px >= _frameWidth || py < 0 || py >= _frameHeight)
+        int px;
+        int py;
+        if (Loupe.Visibility == Visibility.Visible
+            && _loupePixelX >= 0 && _loupePixelX < _frameWidth
+            && _loupePixelY >= 0 && _loupePixelY < _frameHeight)
+        {
+            px = _loupePixelX;
+            py = _loupePixelY;
+        }
+        else
         {
             NativeMethods.GetCursorPos(out var pt);
             px = Math.Clamp(pt.X - _monitor.X, 0, _frameWidth - 1);
@@ -1886,6 +1919,10 @@ public sealed partial class OverlayWindow : Window
 
         _pick = null;
         _dragging = false;
+        _hintTimer?.Stop();
+        ResetLiveMosaic();
+        Ink.Children.Clear();
+        TempInk.Children.Clear();
         _hiding = true;
         AppWindow.Hide();
         _hiding = false;
@@ -1896,6 +1933,8 @@ public sealed partial class OverlayWindow : Window
         // 因此这里必须同时取消条码后台任务（扫描数据已在派发前同步裁剪为独立副本）。
         // 下次 PickAsync 会重新赋值 _source 与 Shot.Source。
         _barcodeCts?.Cancel();
+        _barcodeCts?.Dispose();
+        _barcodeCts = null;
         _source = [];
         Shot.Source = null;
         pick.TrySetResult(value);

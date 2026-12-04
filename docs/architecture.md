@@ -21,7 +21,7 @@
 ### 2.1 截图与后处理流水线
 - **协调与抓屏**：[CaptureOrchestrator.cs](../src/Jietu/CaptureOrchestrator.cs) 与 [CaptureService.cs](../src/Jietu/Services/CaptureService.cs) 负责全屏/选区抓屏、窗口元素探测（[WindowPicker.cs](../src/Jietu/Services/WindowPicker.cs)）、滚动长截图（[LongShot.cs](../src/Jietu/Services/LongShot.cs)）及多屏 HDR 色调映射（[HdrDisplay.cs](../src/Jietu/Services/HdrDisplay.cs)、[HdrTone.cs](../src/Jietu/Services/HdrTone.cs)）。
 - **遮罩与标注**：[OverlayWindow.xaml.cs](../src/Jietu/OverlayWindow.xaml.cs) 与 [OverlayWindow.Ink.cs](../src/Jietu/OverlayWindow.Ink.cs) 承载选区交互、放大镜取色、1px/10px 键盘微调及标注工具，渲染导出由 [AnnotationRenderer.cs](../src/Jietu/Services/AnnotationRenderer.cs) 与 [MosaicRaster.cs](../src/Jietu/Services/MosaicRaster.cs) 统一处理。
-- **后处理管线**：`src/Jietu/Services/Pipeline/` 通过 `PostCapturePipeline` 与 `ICaptureActionHandler` 解耦截图完成后的动作（复制入库、OCR 提取文字、二维码/条码解析、翻译、AI 视觉对话、分享）。
+- **后处理管线**：`src/Jietu/Services/Pipeline/` 通过 `PostCapturePipeline` 与 `ICaptureActionHandler` 解耦截图完成后的动作（复制入库、OCR 提取文字、二维码/条码解析、翻译、分享）。
 - **桌面贴图**：[PinManager.cs](../src/Jietu/PinManager.cs) 与 [PinWindow.xaml.cs](../src/Jietu/PinWindow.xaml.cs) 管理置顶贴图及其文件占用保护（避免历史清理误删仍在贴图中的图片）。
 
 ### 2.2 剪贴板历史与隐私过滤
@@ -64,7 +64,7 @@
 
 | 路径 | 用途 |
 | :--- | :--- |
-| `settings.json` | 应用设置（热键、保留天数、OSD 与 AI 配置；API Key 经 DPAPI 加密） |
+| `settings.json` | 应用设置（热键、保留天数、OSD 配置） |
 | `history.db` | 剪贴板与截图历史 SQLite 数据库（含全文检索索引） |
 | `vault.spv` / `hello.blob` | v2 加密密码库容器与 Windows Hello 解锁副本 |
 | `images/`、`thumbs/`、`temp/` | 历史图片、缩略图与临时截图缓存 |
@@ -78,8 +78,8 @@
 
 | 检查项 | 覆盖内容 | 执行入口 |
 | :--- | :--- | :--- |
-| 单元测试 | 密码库加解密/格式/回收站/恢复、Markdown 读写/会话/离线资源、剪贴板/历史、诊断脱敏、OSD 与选区几何逻辑等（299 项） | `dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release` |
-| 宿主页无头冒烟 | Node DOM 桩验证 Markdown 宿主页内联脚本主流程（16 项断言） | `node scripts/markdown-page-smoke.js` |
+| 单元测试 | 密码库加解密/格式/回收站/恢复、Markdown 读写/会话/离线资源、剪贴板/历史、诊断脱敏、OSD 与选区几何逻辑等（284 项） | `dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release` |
+| 宿主页无头冒烟 | Node DOM 桩验证 Markdown 宿主页模块主流程（14 项断言） | `node scripts/markdown-page-smoke.js` |
 | 窗口 UI 冒烟 | UIAutomation 验证 `--dev` 启动后主窗口挂载与优雅退出 | `.\scripts\ui-smoke.ps1` |
 | 二进制内置自检 | 互操作结构体布局、热键解析、剪贴板隐私排除、图像与密码库契约 | `SnapFlow.exe --self-test` |
 | CI 与发布门禁 | 上述构建 + 单测 + 冒烟 + 自检均在 GitHub Actions 与 `installer/build.ps1` 中强制执行 | `.github/workflows/ci.yml` / `.\installer\build.ps1` |

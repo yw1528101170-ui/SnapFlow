@@ -12,6 +12,7 @@ namespace Jietu;
 public static class NativeMessagingHost
 {
     private const int MaxFrameBytes = 4 * 1024 * 1024;
+    private const int MaxResponseBytes = 1024 * 1024;
 
     public static int Run()
     {
@@ -56,6 +57,12 @@ public static class NativeMessagingHost
 
                         var frame = new byte[length];
                         await ReadExactlyAsync(stdin, frame);
+                        // 管道侧按行分帧：拒绝包含裸换行的载荷，防止单条消息拆分成多行伪造指令。
+                        if (Array.IndexOf(frame, (byte)'\n') >= 0 || Array.IndexOf(frame, (byte)'\r') >= 0)
+                        {
+                            return;
+                        }
+
                         // 管道侧按行分帧。
                         frame = [.. frame, (byte)'\n'];
                         await pipe.WriteAsync(frame);
@@ -90,6 +97,11 @@ public static class NativeMessagingHost
 
                             if (buffer[i] != '\r')
                             {
+                                if (line.Length >= MaxResponseBytes)
+                                {
+                                    return;
+                                }
+
                                 line.WriteByte(buffer[i]);
                             }
                         }

@@ -45,7 +45,7 @@ internal sealed class TrayRow
 /// <summary>
 /// 把运行状态翻成托盘菜单的结构与文案。
 /// 文案原则：用「用户要做的事」而不是内部术语；数量与快捷键放右侧。
-/// 只留托盘里真会点的动作——开机自启、悬浮窗位置、打开文件夹、清空历史在设置页或
+/// 只留托盘里真会点的动作——开机自启、打开文件夹、清空历史在设置页或
 /// 历史窗里已有入口，重复放进菜单只会把它撑成一张两页长的清单。
 /// </summary>
 internal static class TrayMenuModel
@@ -117,7 +117,7 @@ internal static class TrayMenuModel
 
         if (ctx.HasGhostPins)
         {
-            rows.Add(new TrayRow { Command = TrayCommand.RestoreGhostPins, Label = "恢复贴图交互" });
+            rows.Add(new TrayRow { Command = TrayCommand.RestoreGhostPins, Label = "恢复鼠标穿透贴图" });
         }
 
         rows.Add(new TrayRow { Kind = TrayRowKind.Divider });

@@ -1,0 +1,558 @@
+/* ═══════════════════════════════════════════════════════════════
+   正文排版：阅读面（#sfReader）与编辑面（#sfEditorHost）共用纸张样式
+   ═══════════════════════════════════════════════════════════════ */
+#sfReaderScroll {
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  outline: none;
+  background: var(--sf-bg);
+}
+
+.sf-paper {
+  max-width: var(--sf-measure);
+  margin: 0 auto;
+  padding: 44px 40px 14vh;
+  box-sizing: content-box;
+}
+
+/* ── YAML Front Matter 属性卡片 ───────────────────────────────── */
+.sf-fm {
+  margin: 0 0 24px;
+  border: 1px solid var(--sf-line);
+  border-radius: var(--sf-radius-lg);
+  background: var(--sf-panel);
+  font-size: 13px;
+  color: var(--sf-fg-soft);
+}
+
+.sf-fm[hidden] {
+  display: none;
+}
+
+.sf-fm-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sf-fm-summary::-webkit-details-marker {
+  display: none;
+}
+
+.sf-fm-chevron {
+  font-size: 11px;
+  color: var(--sf-fg-dim);
+  transition: transform .16s ease;
+}
+
+.sf-fm[open] .sf-fm-chevron {
+  transform: rotate(90deg);
+}
+
+.sf-fm-title {
+  font-weight: 600;
+  color: var(--sf-fg);
+}
+
+.sf-fm-meta {
+  font-size: 12px;
+  color: var(--sf-fg-dim);
+}
+
+.sf-fm-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.sf-fm-tag {
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--sf-accent-soft);
+  color: var(--sf-accent);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.sf-fm-grid {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) 1fr;
+  gap: 6px 14px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--sf-line);
+  font-size: 12.5px;
+}
+
+.sf-fm-key {
+  color: var(--sf-fg-dim);
+  font-weight: 500;
+}
+
+.sf-fm-val {
+  color: var(--sf-fg);
+  word-break: break-word;
+}
+
+/* ── 共享正文排版（.vditor-reset）───────────────────────────── */
+#sfReader.vditor-reset,
+#sfEditorHost .vditor-ir .vditor-reset,
+#sfEditorHost .vditor-sv .vditor-reset {
+  font-family: var(--sf-font-sans);
+  font-size: var(--sf-font-size);
+  line-height: 1.82;
+  color: var(--sf-fg);
+  caret-color: var(--sf-accent);
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-autospace: ideograph-alpha ideograph-numeric;
+}
+
+#sfReader.vditor-reset {
+  padding: 0;
+  margin: 0;
+  max-width: none;
+  background: transparent;
+}
+
+#sfReader.vditor-reset > :first-child {
+  margin-top: 0;
+}
+
+.vditor-reset h1,
+.vditor-reset h2,
+.vditor-reset h3,
+.vditor-reset h4,
+.vditor-reset h5,
+.vditor-reset h6 {
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--sf-fg);
+  letter-spacing: -.011em;
+  scroll-margin-top: 24px;
+}
+
+.vditor-reset h1 { font-size: 1.95em; margin: 1.25em 0 .6em; }
+.vditor-reset h2 {
+  font-size: 1.42em;
+  margin: 1.85em 0 .58em;
+  padding-bottom: .3em;
+  border-bottom: 1px solid var(--sf-line);
+}
+.vditor-reset h3 { font-size: 1.18em; margin: 1.6em 0 .48em; }
+.vditor-reset h4 { font-size: 1.05em; margin: 1.4em 0 .42em; }
+.vditor-reset h5 { font-size: .96em;  margin: 1.25em 0 .38em; }
+.vditor-reset h6 { font-size: .90em;  margin: 1.15em 0 .36em; color: var(--sf-fg-soft); }
+
+.vditor-reset p,
+.vditor-reset li,
+.vditor-reset td,
+.vditor-reset th {
+  line-height: 1.82;
+}
+
+.vditor-reset p {
+  margin: .76em 0;
+}
+
+.vditor-reset ul,
+.vditor-reset ol {
+  padding-left: 1.5em;
+  margin: .55em 0;
+}
+
+.vditor-reset li {
+  margin: .26em 0;
+}
+
+.vditor-reset li > ul,
+.vditor-reset li > ol {
+  margin: .2em 0;
+}
+
+.vditor-reset li::marker {
+  color: var(--sf-fg-dim);
+}
+
+.vditor-reset input[type="checkbox"] {
+  accent-color: var(--sf-accent);
+  margin-right: .35em;
+}
+
+.vditor-reset blockquote {
+  margin: 1.1em 0;
+  padding: .72em 1.15em;
+  border-left: 3px solid var(--sf-accent);
+  background: var(--sf-quote-bg);
+  border-radius: 0 var(--sf-radius-md) var(--sf-radius-md) 0;
+  color: var(--sf-fg);
+}
+
+.vditor-reset blockquote > :first-child { margin-top: 0; }
+.vditor-reset blockquote > :last-child { margin-bottom: 0; }
+.vditor-reset blockquote p { margin: .38em 0; }
+
+.vditor-reset hr {
+  border: none;
+  border-top: 1px solid var(--sf-line);
+  margin: 2em 0;
+}
+
+.vditor-reset a {
+  color: var(--sf-accent);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: border-color .14s ease;
+}
+
+.vditor-reset a:hover {
+  border-bottom-color: var(--sf-accent);
+}
+
+.vditor-reset mark {
+  background: rgba(250, 204, 21, .35);
+  color: inherit;
+  padding: 0 .2em;
+  border-radius: 3px;
+}
+
+.vditor-reset img {
+  display: inline-block;
+  max-width: 100%;
+  border-radius: var(--sf-radius-md);
+  box-shadow: 0 0 0 1px var(--sf-line);
+  transition: box-shadow .16s ease;
+}
+
+#sfReader.vditor-reset img:not(.sf-img-fail) {
+  cursor: zoom-in;
+}
+
+#sfReader.vditor-reset img:not(.sf-img-fail):hover {
+  box-shadow: 0 0 0 1px var(--sf-line-strong), 0 8px 24px var(--sf-shadow);
+}
+
+.vditor-reset img.sf-img-fail {
+  opacity: .3;
+  outline: 2px dashed var(--sf-fg-dim);
+  outline-offset: 3px;
+  cursor: default;
+}
+
+/* 行内代码 */
+.vditor-reset code:not(.hljs):not([class*="language-"]) {
+  background: var(--sf-code-inline);
+  border-radius: 4px;
+  padding: .14em .38em;
+  font-family: var(--sf-font-mono);
+  font-size: .88em;
+}
+
+/* ── 阅读器代码块增强容器 ────────────────────────────────────── */
+.sf-code-block {
+  margin: 1.2em 0;
+  border: 1px solid var(--sf-line);
+  border-radius: var(--sf-radius-lg);
+  background: var(--sf-code-bg);
+  overflow: hidden;
+}
+
+.sf-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px 0 14px;
+  background: var(--sf-code-bar);
+  border-bottom: 1px solid var(--sf-line);
+  user-select: none;
+}
+
+.sf-code-lang {
+  font-family: var(--sf-font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--sf-fg-dim);
+  text-transform: lowercase;
+  letter-spacing: .02em;
+}
+
+.sf-code-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sf-code-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--sf-fg-soft);
+  font-family: var(--sf-font-sans);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease, border-color .12s ease;
+}
+
+.sf-code-btn:hover {
+  background: var(--sf-hover);
+  color: var(--sf-fg);
+}
+
+.sf-code-btn.is-active,
+.sf-code-btn.is-copied {
+  color: var(--sf-accent);
+  background: var(--sf-accent-soft);
+  border-color: var(--sf-accent-border);
+}
+
+.sf-code-block > pre {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  position: relative;
+}
+
+/* 有统一标题栏时屏蔽 Vditor 自带悬浮复制图标 */
+.sf-code-block .vditor-copy {
+  display: none !important;
+}
+
+#sfReader.vditor-reset pre > code {
+  display: block;
+  padding: 14px 16px;
+  font-family: var(--sf-font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-x: auto;
+  background: transparent;
+}
+
+#sfReader.vditor-reset pre > code.vditor-linenumber {
+  padding-left: 3.6em;
+}
+
+#sfReader.vditor-reset .vditor-linenumber__rows {
+  top: 14px;
+  width: 2.6em;
+}
+
+#sfReader.vditor-reset .vditor-linenumber__rows > span::before {
+  color: var(--sf-fg-dim);
+  opacity: .6;
+  padding-right: .9em;
+}
+
+.sf-code-block.is-wrap pre > code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── 表格：支持中文正常折行，仅列过多时横向滚动 ────────────── */
+.vditor-reset table {
+  border-collapse: collapse;
+  margin: 1.2em 0;
+  border: 1px solid var(--sf-line);
+  border-radius: var(--sf-radius-md);
+  max-width: 100%;
+  display: block;
+  width: max-content;
+  overflow-x: auto;
+  word-break: normal;
+}
+
+.vditor-reset table th,
+.vditor-reset table td {
+  padding: .55em .9em;
+  border: 0;
+  border-bottom: 1px solid var(--sf-line);
+  white-space: normal;
+  word-break: normal;
+  min-width: 5.2em;
+  text-align: left;
+}
+
+.vditor-reset tr:last-child td {
+  border-bottom: 0;
+}
+
+.vditor-reset th {
+  background: var(--sf-code-bg);
+  font-weight: 600;
+}
+
+.vditor-reset tbody tr:hover {
+  background: var(--sf-hover);
+}
+
+/* 脚注 / 引用定义附录 */
+.vditor-reset .footnotes-defs-div {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sf-line);
+  color: var(--sf-fg-soft);
+  font-size: .9em;
+}
+
+.vditor-reset ::selection {
+  background: rgba(45, 110, 250, .20);
+}
+
+html[data-theme="dark"] .vditor-reset ::selection {
+  background: rgba(109, 155, 255, .28);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   编辑面（#sfEditorHost）—— 仅在进入编辑态挂载
+   ═══════════════════════════════════════════════════════════════ */
+#sfEditorHost {
+  height: 100%;
+  background: var(--sf-bg);
+}
+
+#sfEditorHost[hidden] {
+  display: none;
+}
+
+#sfEditorHost .vditor {
+  --toolbar-height: 40px;
+  --toolbar-divider-margin-top: 10px;
+  border: none !important;
+  border-radius: 0 !important;
+  height: 100%;
+  background: var(--sf-bg) !important;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--sf-font-sans);
+}
+
+#sfEditorHost .vditor-content,
+#sfEditorHost .vditor-ir,
+#sfEditorHost .vditor-sv {
+  background: var(--sf-bg) !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+#sfEditorHost .vditor-content {
+  overflow: hidden !important;
+}
+
+#sfEditorHost .vditor-ir,
+#sfEditorHost .vditor-sv {
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  scrollbar-gutter: stable;
+}
+
+#sfEditorHost .vditor-ir pre.vditor-reset,
+#sfEditorHost .vditor-sv {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  height: auto !important;
+  min-height: 100%;
+}
+
+#sfEditorHost .vditor-ir .vditor-reset {
+  max-width: var(--sf-measure) !important;
+  margin: 0 auto !important;
+  padding: 44px 40px 26vh !important;
+  box-sizing: content-box;
+}
+
+#sfEditorHost .vditor-ir pre.vditor-reset:after,
+#sfEditorHost .vditor-resize {
+  display: none !important;
+}
+
+#sfEditorHost .vditor-ir .vditor-reset [class*="vditor-ir__marker"] {
+  color: var(--sf-fg-dim) !important;
+  opacity: .48 !important;
+  font-size: .82em !important;
+  font-weight: 400 !important;
+}
+
+#sfEditorHost .vditor-ir .vditor-reset > h1:before,
+#sfEditorHost .vditor-ir .vditor-reset > h2:before,
+#sfEditorHost .vditor-ir .vditor-reset > h3:before,
+#sfEditorHost .vditor-ir .vditor-reset > h4:before,
+#sfEditorHost .vditor-ir .vditor-reset > h5:before,
+#sfEditorHost .vditor-ir .vditor-reset > h6:before {
+  content: none !important;
+  display: none !important;
+}
+
+#sfEditorHost .vditor-toolbar {
+  display: flex !important;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  height: 40px !important;
+  padding: 0 84px 0 8px !important;
+  background: var(--sf-bg) !important;
+  border-bottom: 1px solid var(--sf-line) !important;
+  box-shadow: none !important;
+}
+
+#sfEditorHost .vditor-toolbar__item {
+  float: none !important;
+}
+
+#sfEditorHost .vditor-toolbar__item .vditor-tooltipped {
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--sf-radius-sm);
+  color: var(--sf-fg-soft) !important;
+}
+
+#sfEditorHost .vditor-toolbar__item .vditor-tooltipped:hover {
+  background-color: var(--sf-hover) !important;
+  color: var(--sf-fg) !important;
+}
+
+#sfEditorHost .vditor-toolbar__item svg {
+  width: 16px;
+  height: 16px;
+}
+
+#sfEditorHost .vditor-toolbar__divider {
+  float: none !important;
+  height: 16px !important;
+  border-left: 1px solid var(--sf-line) !important;
+  margin: 0 7px !important;
+}
+
+#sfEditorHost .vditor-counter {
+  margin-left: auto !important;
+  padding: 0 4px !important;
+  background: transparent !important;
+  color: var(--sf-fg-dim) !important;
+  font-size: 11px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 专注模式 */
+#sfEditorHost .vditor-ir .vditor-reset > * {
+  transition: opacity .2s ease;
+}
+
+body.sf-focus #sfEditorHost .vditor-ir .vditor-reset > .sf-dim {
+  opacity: .3 !important;
+}

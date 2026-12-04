@@ -365,20 +365,23 @@ internal static class OverlayGdi
     private static IntPtr FormatFor(int align)
     {
         int index = align == AlignCenter ? 1 : (align == AlignFar ? 2 : 0);
-        if (FormatCache[index] != IntPtr.Zero)
+        lock (FontGate)
         {
-            return FormatCache[index];
-        }
+            if (FormatCache[index] != IntPtr.Zero)
+            {
+                return FormatCache[index];
+            }
 
-        if (GdipCreateStringFormat(StringFormatNoWrap, 0, out var format) != 0)
-        {
-            return IntPtr.Zero;
-        }
+            if (GdipCreateStringFormat(StringFormatNoWrap, 0, out var format) != 0)
+            {
+                return IntPtr.Zero;
+            }
 
-        GdipSetStringFormatAlign(format, index switch { 1 => AlignCenter, 2 => AlignFar, _ => AlignNear });
-        GdipSetStringFormatLineAlign(format, LineCenter);
-        FormatCache[index] = format;
-        return format;
+            GdipSetStringFormatAlign(format, index switch { 1 => AlignCenter, 2 => AlignFar, _ => AlignNear });
+            GdipSetStringFormatLineAlign(format, LineCenter);
+            FormatCache[index] = format;
+            return format;
+        }
     }
 
     #endregion
@@ -436,8 +439,82 @@ internal static class OverlayGdi
     private static readonly Dictionary<string, IntPtr> FamilyCache = [];
     private static readonly Dictionary<string, IntPtr> FontCache = [];
 
-    /// <summary>字体缓存访问闸：OSD 渲染线程、托盘菜单与 Toast（UI 线程）都会取字体，Dictionary 非线程安全。</summary>
+    /// <summary>字体与格式缓存访问闸：OSD 渲染线程、托盘菜单与 Toast（UI 线程）都会访问。</summary>
     private static readonly object FontGate = new();
+    private static int _gdiplusRefCount;
+    private static nuint _gdiplusToken;
+
+    internal static bool AcquireGdiplus()
+    {
+        lock (FontGate)
+        {
+            if (_gdiplusRefCount == 0)
+            {
+                var input = GdiplusStartupInput.Default;
+                if (GdiplusStartup(out var token, ref input, IntPtr.Zero) != 0)
+                {
+                    return false;
+                }
+
+                _gdiplusToken = token;
+            }
+
+            _gdiplusRefCount++;
+            return true;
+        }
+    }
+
+    internal static void ReleaseGdiplus()
+    {
+        lock (FontGate)
+        {
+            if (_gdiplusRefCount <= 0)
+            {
+                return;
+            }
+
+            _gdiplusRefCount--;
+            if (_gdiplusRefCount > 0)
+            {
+                return;
+            }
+
+            foreach (var font in FontCache.Values)
+            {
+                if (font != IntPtr.Zero)
+                {
+                    GdipDeleteFont(font);
+                }
+            }
+
+            FontCache.Clear();
+
+            foreach (var family in FamilyCache.Values)
+            {
+                if (family != IntPtr.Zero)
+                {
+                    GdipDeleteFontFamily(family);
+                }
+            }
+
+            FamilyCache.Clear();
+
+            for (int i = 0; i < FormatCache.Length; i++)
+            {
+                if (FormatCache[i] != IntPtr.Zero)
+                {
+                    GdipDeleteStringFormat(FormatCache[i]);
+                    FormatCache[i] = IntPtr.Zero;
+                }
+            }
+
+            if (_gdiplusToken != 0)
+            {
+                GdiplusShutdown(_gdiplusToken);
+                _gdiplusToken = 0;
+            }
+        }
+    }
 
     internal static IntPtr ResolveFamily(string name)
     {
@@ -749,8 +826,17 @@ internal static class OverlayGdi
     [DllImport("gdiplus.dll")]
     internal static extern int GdipCreateFont(IntPtr fontFamily, float emSize, int style, int unit, out IntPtr font);
 
+    [DllImport("gdiplus.dll")]
+    internal static extern int GdipDeleteFont(IntPtr font);
+
+    [DllImport("gdiplus.dll")]
+    internal static extern int GdipDeleteFontFamily(IntPtr fontFamily);
+
     [DllImport("gdiplus.dll", CharSet = CharSet.Unicode)]
     internal static extern int GdipCreateStringFormat(int formatAttributes, int language, out IntPtr format);
+
+    [DllImport("gdiplus.dll")]
+    internal static extern int GdipDeleteStringFormat(IntPtr format);
 
     [DllImport("gdiplus.dll")]
     internal static extern int GdipSetStringFormatAlign(IntPtr format, int align);
@@ -773,20 +859,15 @@ internal static class OverlayGdi
 /// </summary>
 internal sealed class LayeredCanvas : IDisposable
 {
-    private IntPtr _memDc;
-    private IntPtr _dib;
-    private IntPtr _oldBmp;
+    private DibSection? _surface;
     private IntPtr _bitmap;
     private IntPtr _graphics;
-    private IntPtr _bits;
-    private int _width;
-    private int _height;
 
     public IntPtr Graphics => _graphics;
-    public IntPtr Bits => _bits;
+    public IntPtr Bits => _surface?.Bits ?? IntPtr.Zero;
     public IntPtr Image => _bitmap;
-    public int Width => _width;
-    public int Height => _height;
+    public int Width => _surface?.Width ?? 0;
+    public int Height => _surface?.Height ?? 0;
 
     public bool Ensure(int width, int height)
     {
@@ -795,7 +876,7 @@ internal sealed class LayeredCanvas : IDisposable
             return false;
         }
 
-        if (_graphics != IntPtr.Zero && width == _width && height == _height)
+        if (_graphics != IntPtr.Zero && _surface != null && width == _surface.Width && height == _surface.Height)
         {
             OverlayGdi.Clear(_graphics);
             return true;
@@ -803,62 +884,29 @@ internal sealed class LayeredCanvas : IDisposable
 
         Release();
 
-        var screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        if (screenDc == IntPtr.Zero)
+        _surface = DibSection.TryCreate(width, height);
+        if (_surface == null)
         {
             return false;
         }
 
-        try
+        if (OverlayGdi.GdipCreateBitmapFromScan0(width, height, width * 4, OverlayGdi.PixelFormat32bppPARGB, _surface.Bits, out _bitmap) != 0
+            || _bitmap == IntPtr.Zero)
         {
-            _memDc = NativeMethods.CreateCompatibleDC(screenDc);
-            var bmi = new NativeMethods.BitmapInfo
-            {
-                Header = new NativeMethods.BitmapInfoHeader
-                {
-                    BiSize = 40,
-                    BiWidth = width,
-                    BiHeight = -height, // Top-down，与 GDI+ 扫描线一致
-                    BiPlanes = 1,
-                    BiBitCount = 32,
-                    BiCompression = NativeMethods.BiRgb,
-                },
-            };
-
-            _dib = NativeMethods.CreateDIBSection(screenDc, ref bmi, 0, out _bits, IntPtr.Zero, 0);
-            if (_dib == IntPtr.Zero || _bits == IntPtr.Zero)
-            {
-                Release();
-                return false;
-            }
-
-            _oldBmp = NativeMethods.SelectObject(_memDc, _dib);
-            if (OverlayGdi.GdipCreateBitmapFromScan0(width, height, width * 4, OverlayGdi.PixelFormat32bppPARGB, _bits, out _bitmap) != 0
-                || _bitmap == IntPtr.Zero)
-            {
-                Release();
-                return false;
-            }
-
-            if (OverlayGdi.GdipGetImageGraphicsContext(_bitmap, out _graphics) != 0 || _graphics == IntPtr.Zero)
-            {
-                Release();
-                return false;
-            }
-
-            OverlayGdi.SetQuality(_graphics);
-            _width = width;
-            _height = height;
-            OverlayGdi.Clear(_graphics);
-            return true;
+            Release();
+            return false;
         }
-        finally
+
+        if (OverlayGdi.GdipGetImageGraphicsContext(_bitmap, out _graphics) != 0 || _graphics == IntPtr.Zero)
         {
-            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            Release();
+            return false;
         }
+
+        OverlayGdi.SetQuality(_graphics);
+        OverlayGdi.Clear(_graphics);
+        return true;
     }
-
-    private int _maxSeenHeight;
 
     /// <summary>
     /// 与 <see cref="Ensure"/> 语义一致，但画布"只增不缩"：已分配高度足够时直接复用
@@ -875,12 +923,7 @@ internal sealed class LayeredCanvas : IDisposable
             return false;
         }
 
-        if (height > _maxSeenHeight)
-        {
-            _maxSeenHeight = height;
-        }
-
-        if (_graphics != IntPtr.Zero && width == _width && _height >= height)
+        if (_graphics != IntPtr.Zero && _surface != null && width == _surface.Width && _surface.Height >= height)
         {
             OverlayGdi.Clear(_graphics);
             return true;
@@ -893,12 +936,12 @@ internal sealed class LayeredCanvas : IDisposable
     /// <summary>呈现画布的顶部 <paramref name="visibleHeight"/> 行（多余分配行保持透明不参与合成）。</summary>
     public bool Present(IntPtr hwnd, int x, int y, int visibleHeight)
     {
-        if (_graphics == IntPtr.Zero || _memDc == IntPtr.Zero)
+        if (_graphics == IntPtr.Zero || _surface == null || _surface.Dc == IntPtr.Zero)
         {
             return false;
         }
 
-        var height = Math.Clamp(visibleHeight, 1, _height);
+        var height = Math.Clamp(visibleHeight, 1, _surface.Height);
         var screenDc = NativeMethods.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero)
         {
@@ -909,7 +952,7 @@ internal sealed class LayeredCanvas : IDisposable
         {
             var ptSrc = new NativeMethods.Point { X = 0, Y = 0 };
             var ptDst = new NativeMethods.Point { X = x, Y = y };
-            var size = new NativeMethods.Size { Cx = _width, Cy = height };
+            var size = new NativeMethods.Size { Cx = _surface.Width, Cy = height };
             var blend = new NativeMethods.BlendFunction
             {
                 BlendOp = NativeMethods.AcSrcOver,
@@ -918,7 +961,7 @@ internal sealed class LayeredCanvas : IDisposable
                 AlphaFormat = NativeMethods.AcSrcAlpha,
             };
 
-            return NativeMethods.UpdateLayeredWindow(hwnd, screenDc, ref ptDst, ref size, _memDc, ref ptSrc, 0, ref blend, NativeMethods.UlwAlpha);
+            return NativeMethods.UpdateLayeredWindow(hwnd, screenDc, ref ptDst, ref size, _surface.Dc, ref ptSrc, 0, ref blend, NativeMethods.UlwAlpha);
         }
         finally
         {
@@ -926,39 +969,7 @@ internal sealed class LayeredCanvas : IDisposable
         }
     }
 
-    public bool Present(IntPtr hwnd, int x, int y)
-    {
-        if (_graphics == IntPtr.Zero || _memDc == IntPtr.Zero)
-        {
-            return false;
-        }
-
-        var screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        if (screenDc == IntPtr.Zero)
-        {
-            return false;
-        }
-
-        try
-        {
-            var ptSrc = new NativeMethods.Point { X = 0, Y = 0 };
-            var ptDst = new NativeMethods.Point { X = x, Y = y };
-            var size = new NativeMethods.Size { Cx = _width, Cy = _height };
-            var blend = new NativeMethods.BlendFunction
-            {
-                BlendOp = NativeMethods.AcSrcOver,
-                BlendFlags = 0,
-                SourceConstantAlpha = 255,
-                AlphaFormat = NativeMethods.AcSrcAlpha,
-            };
-
-            return NativeMethods.UpdateLayeredWindow(hwnd, screenDc, ref ptDst, ref size, _memDc, ref ptSrc, 0, ref blend, NativeMethods.UlwAlpha);
-        }
-        finally
-        {
-            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
-        }
-    }
+    public bool Present(IntPtr hwnd, int x, int y) => Present(hwnd, x, y, Height);
 
     private void Release()
     {
@@ -974,27 +985,8 @@ internal sealed class LayeredCanvas : IDisposable
             _bitmap = IntPtr.Zero;
         }
 
-        if (_oldBmp != IntPtr.Zero && _memDc != IntPtr.Zero)
-        {
-            NativeMethods.SelectObject(_memDc, _oldBmp);
-            _oldBmp = IntPtr.Zero;
-        }
-
-        if (_dib != IntPtr.Zero)
-        {
-            NativeMethods.DeleteObject(_dib);
-            _dib = IntPtr.Zero;
-        }
-
-        if (_memDc != IntPtr.Zero)
-        {
-            NativeMethods.DeleteDC(_memDc);
-            _memDc = IntPtr.Zero;
-        }
-
-        _bits = IntPtr.Zero;
-        _width = 0;
-        _height = 0;
+        _surface?.Dispose();
+        _surface = null;
     }
 
     public void Dispose() => Release();

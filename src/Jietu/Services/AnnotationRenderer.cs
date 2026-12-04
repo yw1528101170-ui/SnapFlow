@@ -32,7 +32,7 @@ internal static class AnnotationRenderer
 {
     public static byte[] Render(byte[] source, int width, int height, IReadOnlyList<AnnotateStroke> strokes)
     {
-        if (!HasInk(strokes))
+        if (width <= 0 || height <= 0 || source.Length < width * height * 4 || !HasInk(strokes))
         {
             return source;
         }
@@ -138,6 +138,11 @@ internal static class AnnotationRenderer
 
     private static void FillTriangle(byte[] pixels, int width, int height, (int X, int Y) a, (int X, int Y) b, (int X, int Y) c, byte blue, byte green, byte red)
     {
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
         var minY = Math.Clamp(Math.Min(a.Y, Math.Min(b.Y, c.Y)), 0, height - 1);
         var maxY = Math.Clamp(Math.Max(a.Y, Math.Max(b.Y, c.Y)), 0, height - 1);
         Span<int> hits = stackalloc int[6];
@@ -230,6 +235,11 @@ internal static class AnnotationRenderer
 
     private static void FillDot(byte[] pixels, int width, int height, int cx, int cy, byte b, byte g, byte r, int radius)
     {
+        if (width <= 0 || height <= 0 || radius < 0)
+        {
+            return;
+        }
+
         var top = Math.Max(0, cy - radius);
         var bottom = Math.Min(height - 1, cy + radius);
         var limit = radius * radius;
@@ -485,6 +495,12 @@ internal static class AnnotationRenderer
 
     private static void Pixelate(byte[] pixels, int width, int height, (int X, int Y, int W, int H) rect, int block)
     {
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        block = Math.Max(1, block);
         var x0 = Math.Clamp(rect.X, 0, width);
         var y0 = Math.Clamp(rect.Y, 0, height);
         var x1 = Math.Clamp(rect.X + rect.W, 0, width);
@@ -564,52 +580,45 @@ internal static class AnnotationRenderer
     }
 
     private static void FillCircle(byte[] pixels, int width, int height, int cx, int cy, int radius, byte b, byte g, byte r)
+        => FillDot(pixels, width, height, cx, cy, b, g, r, radius);
+
+    private static IntPtr CreateStrokeFont(AnnotateStroke stroke)
     {
-        var top = Math.Max(0, cy - radius);
-        var bottom = Math.Min(height - 1, cy + radius);
-        var limit = radius * radius;
-        var pixel32 = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
-        uint color = (uint)(b | (g << 8) | (r << 16) | (255 << 24));
-        for (var y = top; y <= bottom; y++)
-        {
-            var dy = y - cy;
-            var dy2 = dy * dy;
-            if (dy2 > limit)
-            {
-                continue;
-            }
-
-            var dxMax = (int)Math.Sqrt(limit - dy2);
-            // 图形整体落在位图左右两侧之外：钳制后 x0==x1 会在边缘列涂出
-            // 高度为整行范围的伪影色带，直接跳过该行。
-            if (cx + dxMax < 0 || cx - dxMax >= width)
-            {
-                continue;
-            }
-
-            var x0 = Math.Clamp(cx - dxMax, 0, width - 1);
-            var x1 = Math.Clamp(cx + dxMax, 0, width - 1);
-            if (x1 >= x0)
-            {
-                pixel32.Slice(y * width + x0, x1 - x0 + 1).Fill(color);
-            }
-        }
+        var isEmoji = stroke.Kind == AnnotateKind.Emoji;
+        // 序号字号与遮罩预览共用 NumberBadgeMetrics；Emoji 使用 FontPx（缺省 32）；普通文字沿用 FontPx（缺省 28）。
+        var textPx = stroke.Kind == AnnotateKind.Number
+            ? NumberBadgeMetrics(stroke.FontPx).FontSize
+            : isEmoji
+                ? (stroke.FontPx > 0 ? stroke.FontPx : 32)
+                : (stroke.FontPx > 0 ? stroke.FontPx : 28);
+        var fontName = isEmoji ? "Segoe UI Emoji" : "Microsoft YaHei";
+        return CreateFont(-textPx, 0, 0, 0, stroke.Kind == AnnotateKind.Number ? 700 : 400, 0, 0, 0, 1, 0, 0, 5, 0, fontName);
     }
 
     private static void DrawTexts(byte[] pixels, int width, int height, IReadOnlyList<AnnotateStroke> strokes)
     {
         var texts = strokes.Where(stroke => (stroke.Kind is AnnotateKind.Text or AnnotateKind.Number or AnnotateKind.Emoji) && !string.IsNullOrEmpty(stroke.Text)).ToList();
-        if (texts.Count == 0)
+        if (texts.Count == 0 || width <= 0 || height <= 0)
         {
             return;
         }
 
         var screen = NativeMethods.GetDC(IntPtr.Zero);
+        if (screen == IntPtr.Zero)
+        {
+            return;
+        }
+
         try
         {
             // 先量后画：只为文字包围盒建小 DIB，避免整图两趟 Marshal.Copy
             // （4K 下是 33MB×2 的 LOH 拷贝，而文字通常只占小范围）。
             var measureDc = NativeMethods.CreateCompatibleDC(screen);
+            if (measureDc == IntPtr.Zero)
+            {
+                return;
+            }
+
             try
             {
                 var layout = new List<(AnnotateStroke Stroke, int X, int Y, int Ex, int Ey)>(texts.Count);
@@ -619,14 +628,12 @@ internal static class AnnotationRenderer
                 var maxY = int.MinValue;
                 foreach (var stroke in texts)
                 {
-                    var isEmoji = stroke.Kind == AnnotateKind.Emoji;
-                    // 序号字号与遮罩预览共用 NumberBadgeMetrics；其它文字沿用 FontPx（缺省 28）。
-                    var textPx = stroke.Kind == AnnotateKind.Number
-                        ? NumberBadgeMetrics(stroke.FontPx).FontSize
-                        : stroke.FontPx > 0 ? stroke.FontPx : 28;
-                    var fontPx = isEmoji ? -32 : -textPx;
-                    var fontName = isEmoji ? "Segoe UI Emoji" : "Microsoft YaHei";
-                    var font = CreateFont(fontPx, 0, 0, 0, stroke.Kind == AnnotateKind.Number ? 700 : 400, 0, 0, 0, 1, 0, 0, 5, 0, fontName);
+                    var font = CreateStrokeFont(stroke);
+                    if (font == IntPtr.Zero)
+                    {
+                        continue;
+                    }
+
                     var oldFont = NativeMethods.SelectObject(measureDc, font);
                     var text = stroke.Text ?? "";
                     var measured = GetTextExtentPoint32(measureDc, text, text.Length, out var extent);
@@ -639,7 +646,7 @@ internal static class AnnotationRenderer
 
                     var x = stroke.Points[0].X;
                     var y = stroke.Points[0].Y;
-                    if (stroke.Kind == AnnotateKind.Number)
+                    if (stroke.Kind is AnnotateKind.Number or AnnotateKind.Emoji)
                     {
                         x -= extent.Cx / 2;
                         y -= extent.Cy / 2;
@@ -664,82 +671,68 @@ internal static class AnnotationRenderer
 
                 var bw = bx1 - bx0;
                 var bh = by1 - by0;
-                var info = new NativeMethods.BitmapInfo
+                using var surface = DibSection.TryCreate(bw, bh, screen);
+                if (surface == null)
                 {
-                    Header = new NativeMethods.BitmapInfoHeader
-                    {
-                        BiSize = 40,
-                        BiWidth = bw,
-                        BiHeight = -bh,
-                        BiPlanes = 1,
-                        BiBitCount = 32,
-                        BiCompression = NativeMethods.BiRgb,
-                    },
-                };
-                var dib = NativeMethods.CreateDIBSection(screen, ref info, 0, out var bits, IntPtr.Zero, 0);
-                var dc = NativeMethods.CreateCompatibleDC(screen);
-                if (dib == IntPtr.Zero || dc == IntPtr.Zero || bits == IntPtr.Zero)
-                {
-                    if (dib != IntPtr.Zero) NativeMethods.DeleteObject(dib);
-                    if (dc != IntPtr.Zero) NativeMethods.DeleteDC(dc);
                     return;
                 }
 
-                var previous = IntPtr.Zero;
-                try
+                // 只拷入/拷回包围盒区域（逐行，源是整图跨度 width、目标是 bw）。
+                for (var row = 0; row < bh; row++)
                 {
-                    // 只拷入/拷回包围盒区域（逐行，源是整图跨度 width、目标是 bw）。
-                    for (var row = 0; row < bh; row++)
+                    Marshal.Copy(pixels, ((by0 + row) * width + bx0) * 4, surface.Bits + (row * bw * 4), bw * 4);
+                }
+
+                SetBkMode(surface.Dc, 1);
+                foreach (var (stroke, x, y, _, _) in layout)
+                {
+                    var font = CreateStrokeFont(stroke);
+                    if (font == IntPtr.Zero)
                     {
-                        Marshal.Copy(pixels, ((by0 + row) * width + bx0) * 4, bits + (row * bw * 4), bw * 4);
+                        continue;
                     }
 
-                    previous = NativeMethods.SelectObject(dc, dib);
-                    SetBkMode(dc, 1);
-                    foreach (var (stroke, x, y, _, _) in layout)
+                    var oldFont = NativeMethods.SelectObject(surface.Dc, font);
+                    try
                     {
-                        var isEmoji = stroke.Kind == AnnotateKind.Emoji;
-                        var textPx = stroke.Kind == AnnotateKind.Number
-                            ? NumberBadgeMetrics(stroke.FontPx).FontSize
-                            : stroke.FontPx > 0 ? stroke.FontPx : 28;
-                        var fontPx = isEmoji ? -32 : -textPx;
-                        var fontName = isEmoji ? "Segoe UI Emoji" : "Microsoft YaHei";
-                        var font = CreateFont(fontPx, 0, 0, 0, stroke.Kind == AnnotateKind.Number ? 700 : 400, 0, 0, 0, 1, 0, 0, 5, 0, fontName);
-                        var oldFont = NativeMethods.SelectObject(dc, font);
-                        try
+                        var text = stroke.Text ?? "";
+                        var color = (uint)(stroke.R | (stroke.G << 8) | (stroke.B << 16));
+                        if (stroke.Kind == AnnotateKind.Number)
                         {
-                            var text = stroke.Text ?? "";
-                            var color = (uint)(stroke.R | (stroke.G << 8) | (stroke.B << 16));
-                            if (stroke.Kind == AnnotateKind.Number)
-                            {
-                                var light = (stroke.R * 3) + (stroke.G * 6) + stroke.B > 1600;
-                                color = light ? 0x00111111u : 0x00FFFFFFu;
-                            }
+                            var light = (stroke.R * 3) + (stroke.G * 6) + stroke.B > 1600;
+                            color = light ? 0x00111111u : 0x00FFFFFFu;
+                        }
 
-                            SetTextColor(dc, color);
-                            TextOut(dc, x - bx0, y - by0, text, text.Length);
-                        }
-                        finally
-                        {
-                            NativeMethods.SelectObject(dc, oldFont);
-                            NativeMethods.DeleteObject(font);
-                        }
+                        SetTextColor(surface.Dc, color);
+                        TextOut(surface.Dc, x - bx0, y - by0, text, text.Length);
                     }
-
-                    for (var row = 0; row < bh; row++)
+                    finally
                     {
-                        Marshal.Copy(bits + (row * bw * 4), pixels, ((by0 + row) * width + bx0) * 4, bw * 4);
+                        NativeMethods.SelectObject(surface.Dc, oldFont);
+                        NativeMethods.DeleteObject(font);
                     }
                 }
-                finally
-                {
-                    if (previous != IntPtr.Zero)
-                    {
-                        NativeMethods.SelectObject(dc, previous);
-                    }
 
-                    NativeMethods.DeleteObject(dib);
-                    NativeMethods.DeleteDC(dc);
+                // GDI TextOut 会把渲染到的字形像素 Alpha 字节清 0：逐行回写时恢复不透明 Alpha，
+                // 防止 ImageBytes.ForceOpaque 因存在其余非零 Alpha 跳过修复而导致导出 PNG 文字透明。
+                var rowBytes = bw * 4;
+                var rowBuffer = new byte[rowBytes];
+                for (var row = 0; row < bh; row++)
+                {
+                    var dstBase = ((by0 + row) * width + bx0) * 4;
+                    Marshal.Copy(surface.Bits + (row * rowBytes), rowBuffer, 0, rowBytes);
+                    for (var i = 0; i < rowBytes; i += 4)
+                    {
+                        var dstIdx = dstBase + i;
+                        var origA = pixels[dstIdx + 3];
+                        var changed = rowBuffer[i] != pixels[dstIdx]
+                                      || rowBuffer[i + 1] != pixels[dstIdx + 1]
+                                      || rowBuffer[i + 2] != pixels[dstIdx + 2];
+                        pixels[dstIdx] = rowBuffer[i];
+                        pixels[dstIdx + 1] = rowBuffer[i + 1];
+                        pixels[dstIdx + 2] = rowBuffer[i + 2];
+                        pixels[dstIdx + 3] = origA != 0 || changed ? (byte)255 : (byte)0;
+                    }
                 }
             }
             finally
@@ -777,6 +770,11 @@ internal static class AnnotationRenderer
 
     private static void ApplySpotlights(byte[] pixels, int width, int height, IReadOnlyList<AnnotateStroke> spotlights)
     {
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
         var boxes = new List<(int Left, int Top, int Right, int Bottom)>(spotlights.Count);
         foreach (var s in spotlights)
         {

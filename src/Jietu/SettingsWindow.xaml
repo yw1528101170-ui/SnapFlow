@@ -5,35 +5,11 @@
     xmlns:local="using:Jietu"
     Title="SnapFlow 设置">
 
-    <Grid x:Name="Root" Background="Transparent">
+    <Grid x:Name="Root" Background="Transparent" KeyDown="OnRootKeyDown">
         <Grid.Resources>
             <ResourceDictionary>
                 <ResourceDictionary.ThemeDictionaries>
                     <ResourceDictionary x:Key="Default">
-                        <!-- 品牌色一致性：开关与强调按钮沿用 SnapFlow 极光蓝，而不是系统强调色 -->
-                        <SolidColorBrush x:Key="AccentButtonBackground" Color="#2D6EFA"/>
-                        <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#3D7BFA"/>
-                        <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#1E5FE6"/>
-                        <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#402D6EFA"/>
-                        <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#00000000"/>
-                        <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#00000000"/>
-                        <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#00000000"/>
-                        <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#00000000"/>
-                        <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#A6FFFFFF"/>
-                        <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#2D6EFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#3D7BFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#1E5FE6"/>
-                        <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#332D6EFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#2D6EFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#3D7BFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#1E5FE6"/>
-                        <SolidColorBrush x:Key="ToggleSwitchStrokeOnDisabled" Color="#332D6EFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF"/>
                         <!-- 行图标语义色：暗色主题整体提亮一档，保证在小尺寸釉块上的对比度 -->
                         <SolidColorBrush x:Key="RowGlyphBlueBrush" Color="#6E97FF"/>
                         <SolidColorBrush x:Key="RowGlyphGreenBrush" Color="#4ADE80"/>
@@ -43,30 +19,6 @@
                         <SolidColorBrush x:Key="RowGlyphRedBrush" Color="#F87171"/>
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="Light">
-                        <!-- 品牌色一致性：开关与强调按钮沿用 SnapFlow 极光蓝，而不是系统强调色 -->
-                        <SolidColorBrush x:Key="AccentButtonBackground" Color="#2D6EFA"/>
-                        <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#3D7BFA"/>
-                        <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#1E5FE6"/>
-                        <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#402D6EFA"/>
-                        <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#00000000"/>
-                        <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#00000000"/>
-                        <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#00000000"/>
-                        <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#00000000"/>
-                        <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#A6FFFFFF"/>
-                        <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#2D6EFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#3D7BFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#1E5FE6"/>
-                        <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#332D6EFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#2D6EFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#3D7BFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#1E5FE6"/>
-                        <SolidColorBrush x:Key="ToggleSwitchStrokeOnDisabled" Color="#332D6EFA"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF"/>
                         <SolidColorBrush x:Key="RowGlyphBlueBrush" Color="#2D6EFA"/>
                         <SolidColorBrush x:Key="RowGlyphGreenBrush" Color="#0E9F6E"/>
                         <SolidColorBrush x:Key="RowGlyphAmberBrush" Color="#D97706"/>
@@ -165,7 +117,7 @@
         </Grid.Resources>
 
         <Grid.RowDefinitions>
-            <RowDefinition Height="46"/>
+            <RowDefinition Height="48"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
@@ -173,11 +125,6 @@
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- 玻璃底：抓屏玻璃铺满整窗，和托盘菜单、剪贴板历史是同一套引擎。
-             包一层 Canvas——Canvas 测量尺寸恒为 0，图片不会被算进布局把行高撑开 -->
-        <Canvas Grid.RowSpan="2" Grid.ColumnSpan="2" IsHitTestVisible="False">
-            <Image x:Name="SetGlassBackdrop" Stretch="Fill" Visibility="Collapsed"/>
-        </Canvas>
         <!-- 很薄的一层冷雾：统一色调、压对比，不能盖掉下面的玻璃 -->
         <Border Grid.RowSpan="2" Grid.ColumnSpan="2" IsHitTestVisible="False"
                 Background="{ThemeResource GlassVeilBrush}"/>
@@ -213,11 +160,11 @@
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
             </StackPanel>
 
-            <StackPanel x:Name="SectionTitleHost" Grid.Column="1" Margin="24,0,150,0"
+            <StackPanel x:Name="SectionTitleHost" Grid.Column="1" Margin="24,0,140,0"
                         VerticalAlignment="Center" Spacing="0">
-                <TextBlock x:Name="SectionTitleBlock" Text="快捷按键" FontSize="15" FontWeight="SemiBold"
+                <TextBlock x:Name="SectionTitleBlock" Text="常规与自启" FontSize="15" FontWeight="SemiBold"
                            CharacterSpacing="-10" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="SectionSubtitleBlock" Text="全局呼出与操作手势" FontSize="11.5" Margin="0,-1,0,0"
+                <TextBlock x:Name="SectionSubtitleBlock" Text="启动、存储与显示器策略" FontSize="11.5" Margin="0,-1,0,0"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
         </Grid>
@@ -284,24 +231,6 @@
             </NavigationView.Resources>
 
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="NavHotkeys" Tag="Hotkeys" AutomationProperties.Name="快捷按键">
-                    <NavigationViewItem.Content>
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <Border Style="{StaticResource NavTileStyle}">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#63A4FF" Offset="0"/>
-                                        <GradientStop Color="#2D6EFA" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                                <FontIcon Glyph="&#xE765;" FontSize="10" Foreground="White"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Border>
-                            <TextBlock Text="快捷按键" Style="{StaticResource NavLabelStyle}"/>
-                        </StackPanel>
-                    </NavigationViewItem.Content>
-                </NavigationViewItem>
-
                 <NavigationViewItem x:Name="NavGeneral" Tag="General" AutomationProperties.Name="常规与自启">
                     <NavigationViewItem.Content>
                         <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
@@ -316,6 +245,24 @@
                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock Text="常规与自启" Style="{StaticResource NavLabelStyle}"/>
+                        </StackPanel>
+                    </NavigationViewItem.Content>
+                </NavigationViewItem>
+
+                <NavigationViewItem x:Name="NavHotkeys" Tag="Hotkeys" AutomationProperties.Name="快捷按键">
+                    <NavigationViewItem.Content>
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <Border Style="{StaticResource NavTileStyle}">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#63A4FF" Offset="0"/>
+                                        <GradientStop Color="#2D6EFA" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE765;" FontSize="10" Foreground="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="快捷按键" Style="{StaticResource NavLabelStyle}"/>
                         </StackPanel>
                     </NavigationViewItem.Content>
                 </NavigationViewItem>
@@ -352,24 +299,6 @@
                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock Text="性能监视器" Style="{StaticResource NavLabelStyle}"/>
-                        </StackPanel>
-                    </NavigationViewItem.Content>
-                </NavigationViewItem>
-
-                <NavigationViewItem x:Name="NavAi" Tag="Ai" AutomationProperties.Name="AI 视觉配置">
-                    <NavigationViewItem.Content>
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <Border Style="{StaticResource NavTileStyle}">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#C084FC" Offset="0"/>
-                                        <GradientStop Color="#9333EA" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                                <FontIcon Glyph="&#xE946;" FontSize="10" Foreground="White"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Border>
-                            <TextBlock Text="AI 视觉配置" Style="{StaticResource NavLabelStyle}"/>
                         </StackPanel>
                     </NavigationViewItem.Content>
                 </NavigationViewItem>
@@ -430,7 +359,7 @@
                          MaxWidth="620" HorizontalAlignment="Stretch"/>
 
                 <!-- 1. 快捷按键面板 -->
-                <ScrollViewer x:Name="PanelHotkeys" Grid.Row="1" Visibility="Visible" VerticalScrollBarVisibility="Hidden">
+                <ScrollViewer x:Name="PanelHotkeys" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden">
                     <StackPanel Spacing="16" MaxWidth="620" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Height="18">
@@ -525,7 +454,7 @@
                 </ScrollViewer>
 
                 <!-- 2. 常规与自启面板 -->
-                <ScrollViewer x:Name="PanelGeneral" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden">
+                <ScrollViewer x:Name="PanelGeneral" Grid.Row="1" Visibility="Visible" VerticalScrollBarVisibility="Hidden">
                     <StackPanel Spacing="16" MaxWidth="620" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="8">
                             <TextBlock Text="启动" Style="{StaticResource SettingsGroupLabelStyle}"/>
@@ -734,24 +663,10 @@
                                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                             <TextBlock Text="屏幕性能悬浮挂件" Style="{StaticResource SettingsRowTitleStyle}"/>
                                             <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="置顶监控 GPU 利用率/显存/温度、CPU、内存及网速"/>
+                                                       Text="固定在屏幕顶部居中，悬停可展开监控 GPU、CPU、内存及网速"/>
                                         </StackPanel>
                                         <ToggleSwitch x:Name="OsdSwitch" Grid.Column="2" MinWidth="0" HorizontalAlignment="Right"
                                                       OnContent="" OffContent="" VerticalAlignment="Center" Toggled="OnSettingToggled"/>
-                                    </Grid>
-                                    <Rectangle Style="{StaticResource SettingsDividerStyle}"/>
-                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                        <Border Style="{StaticResource RowTileBlueStyle}">
-                                            <FontIcon Glyph="&#xE7F4;" FontSize="12" Foreground="{ThemeResource RowGlyphBlueBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="停靠位置" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="固定在屏幕顶部居中；常态只显示四条细轨，鼠标悬停时展开成详细版"/>
-                                        </StackPanel>
-                                        <TextBlock Grid.Column="2" Text="顶部居中" Style="{StaticResource SettingsRowHintStyle}"
-                                                   VerticalAlignment="Center"/>
                                     </Grid>
                                     <Rectangle Style="{StaticResource SettingsDividerStyle}"/>
                                     <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
@@ -832,130 +747,7 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- 5. AI 视觉配置面板 -->
-                <ScrollViewer x:Name="PanelAi" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden">
-                    <StackPanel Spacing="16" MaxWidth="620" HorizontalAlignment="Stretch">
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="模型接入" Style="{StaticResource SettingsGroupLabelStyle}"/>
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <StackPanel>
-                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                        <Border Style="{StaticResource RowTileBlueStyle}">
-                                            <FontIcon Glyph="&#xE774;" FontSize="12" Foreground="{ThemeResource RowGlyphBlueBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Text="API 端点 (Base URL)" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                                <TextBlock x:Name="AiUrlBadge" FontSize="10.5" VerticalAlignment="Center"
-                                                           Visibility="Collapsed"/>
-                                            </StackPanel>
-                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="兼容 OpenAI / DeepSeek / Ollama 协议"/>
-                                        </StackPanel>
-                                        <TextBox x:Name="AiUrlBox" Grid.Column="2" Width="226" FontSize="12"
-                                                 PlaceholderText="https://api.openai.com/v1" TextChanged="OnAiSettingChanged"/>
-                                    </Grid>
-                                    <Rectangle Style="{StaticResource SettingsDividerStyle}"/>
-                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                        <Border Style="{StaticResource RowTileAmberStyle}">
-                                            <FontIcon Glyph="&#xE8D7;" FontSize="12" Foreground="{ThemeResource RowGlyphAmberBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Text="API 密钥 (API Key)" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                                <TextBlock x:Name="AiKeyBadge" FontSize="10.5" VerticalAlignment="Center"
-                                                           Text="未配置" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                            </StackPanel>
-                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="本机加密存储 · Windows DPAPI"/>
-                                        </StackPanel>
-                                        <PasswordBox x:Name="AiKeyBox" Grid.Column="2" Width="226" CornerRadius="{StaticResource RadiusButton}" FontSize="12"
-                                                     PlaceholderText="sk-..." PasswordChanged="OnAiSettingChanged"/>
-                                    </Grid>
-                                    <Rectangle Style="{StaticResource SettingsDividerStyle}"/>
-                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                        <Border Style="{StaticResource RowTilePurpleStyle}">
-                                            <FontIcon Glyph="&#xE946;" FontSize="12" Foreground="{ThemeResource RowGlyphPurpleBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="模型名称 (Model)" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="支持视觉能力的多模态模型"/>
-                                        </StackPanel>
-                                        <TextBox x:Name="AiModelBox" Grid.Column="2" Width="226" FontSize="12"
-                                                 PlaceholderText="gpt-4o-mini" TextChanged="OnAiSettingChanged"/>
-                                    </Grid>
-                                    <Rectangle Style="{StaticResource SettingsDividerStyle}"/>
-                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                        <Border Style="{StaticResource RowTileTealStyle}">
-                                            <FontIcon Glyph="&#xE945;" FontSize="12" Foreground="{ThemeResource RowGlyphTealBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="省流模式 (detail=low)" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="低分辨率视觉：显著降低 token 消耗，小字与细节识别率会下降"/>
-                                        </StackPanel>
-                                        <ToggleSwitch x:Name="AiEconomySwitch" Grid.Column="2" MinWidth="0" HorizontalAlignment="Right"
-                                                      OnContent="" OffContent="" VerticalAlignment="Center" Toggled="OnSettingToggled"/>
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="提示词" Style="{StaticResource SettingsGroupLabelStyle}"/>
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <Grid Padding="14,12" ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                                    <Border Style="{StaticResource RowTileBlueStyle}" VerticalAlignment="Top" Margin="0,1,0,0">
-                                        <FontIcon Glyph="&#xE8BD;" FontSize="12" Foreground="{ThemeResource RowGlyphBlueBrush}"
-                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                        <StackPanel Grid.Column="1" Spacing="8">
-                                        <StackPanel Spacing="2">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Text="默认视觉系统提示词" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                                <HyperlinkButton x:Name="AiPromptResetButton" Content="恢复默认" Padding="0"
-                                                                 Margin="0,-1,0,0" FontSize="11.5" VerticalAlignment="Center"
-                                                                 Click="OnResetAiPrompt" ToolTipService.ToolTip="恢复出厂默认提示词"/>
-                                            </StackPanel>
-                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="发送截图给模型时的默认指令"/>
-                                        </StackPanel>
-                                        <TextBox x:Name="AiPromptBox" TextWrapping="Wrap" AcceptsReturn="True" Height="72"
-                                                 CornerRadius="{StaticResource RadiusButton}" FontSize="12" TextChanged="OnAiSettingChanged"
-                                                 PlaceholderText="请分析并总结这张截图的内容..."/>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-
-                        <!-- 一键握手连通性测试卡片 -->
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="连通性" Style="{StaticResource SettingsGroupLabelStyle}"/>
-                            <Border Style="{StaticResource SettingsCardStyle}" Padding="14,12">
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                    <StackPanel Spacing="4" VerticalAlignment="Center">
-                                        <TextBlock Text="接口可用性校验" FontSize="12" FontWeight="SemiBold"/>
-                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                            <ProgressRing x:Name="AiTestProgress" IsActive="False" Width="13" Height="13" Visibility="Collapsed"/>
-                                            <TextBlock x:Name="AiTestStatusText" FontSize="11.5" VerticalAlignment="Center"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                       Text="点击右侧测试当前 API 密钥与端点握手状态"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                                    <Button x:Name="AiTestButton" Grid.Column="1" Content="测试连接" Click="OnTestAiConnection"
-                                            Style="{ThemeResource AccentButtonStyle}" CornerRadius="{StaticResource RadiusField}" Padding="14,6" FontSize="12"/>
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- 6. 密码库面板 -->
+                <!-- 5. 密码库面板 -->
                 <ScrollViewer x:Name="PanelVault" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden">
                     <StackPanel Spacing="16" MaxWidth="620" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="8">
@@ -1038,7 +830,7 @@
                                         </Grid>
                                         <!-- 引导只在未启用时出现；装好之后这页就该安静下来 -->
                                         <TextBlock x:Name="VaultBrowserGuide" Style="{StaticResource SettingsRowHintStyle}" TextWrapping="Wrap"
-                                                   Text="点「一键安装」：桌面端自动写好关联、打开浏览器扩展页并弹出文件夹，把文件夹拖进扩展页就装好了。"/>
+                                                   Text="① 点击下方「一键安装」 → ② 在打开的浏览器页面右上角开启「开发者模式」 → ③ 把弹出的文件夹拖进页面即可完成。"/>
                                         <Border x:Name="VaultChromeRow" CornerRadius="{StaticResource RadiusField}" Padding="12,9"
                                                 Background="{ThemeResource SetNoteFillBrush}">
                                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
@@ -1074,21 +866,16 @@
                                         <!-- 手动配置默认收起：扩展 ID 手填 / 重启关联属于兜底路径 -->
                                         <!-- 原来用 Expander，它的 Header 底由系统模板里的实白 key 画，App 级覆盖不动
                                              框架已定义的同名 brush（实测无效），干脆换成 Button + 自管面板。 -->
-                                        <StackPanel Spacing="8">
-                                            <Button x:Name="VaultAdvancedToggle" HorizontalAlignment="Stretch"
-                                                    HorizontalContentAlignment="Stretch" Padding="12,8" CornerRadius="{StaticResource RadiusButton}"
-                                                    Style="{StaticResource GlassButtonStyle}" Click="OnToggleVaultAdvanced">
-                                                <Grid ColumnDefinitions="*,Auto">
-                                                    <StackPanel Spacing="1">
-                                                        <TextBlock Text="手动配置" FontSize="12" FontWeight="SemiBold"
-                                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                                        <TextBlock Text="一般不用：手动填扩展 ID 或直接启停关联" FontSize="10.5"
-                                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                                    </StackPanel>
-                                                    <FontIcon x:Name="VaultAdvancedChevron" Grid.Column="1" Glyph="&#xE70D;"
-                                                              FontSize="10" VerticalAlignment="Center"
+                                        <StackPanel Spacing="6">
+                                            <Button x:Name="VaultAdvancedToggle" HorizontalAlignment="Left"
+                                                    Padding="4,2" Style="{StaticResource QuietButtonStyle}" Click="OnToggleVaultAdvanced">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <TextBlock Text="遇到问题？手动填入扩展 ID" FontSize="11.5"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                                    <FontIcon x:Name="VaultAdvancedChevron" Glyph="&#xE70D;"
+                                                              FontSize="9.5" VerticalAlignment="Center"
                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                                </Grid>
+                                                </StackPanel>
                                             </Button>
                                             <StackPanel x:Name="VaultAdvancedPanel" Spacing="8" Padding="2,4,2,8"
                                                         Visibility="Collapsed">
@@ -1149,35 +936,19 @@
                         <StackPanel Spacing="8">
                             <TextBlock Text="文件位置" Style="{StaticResource SettingsGroupLabelStyle}"/>
                             <Border Style="{StaticResource SettingsCardStyle}">
-                                <StackPanel>
-                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                        <Border Style="{StaticResource RowTileBlueStyle}">
-                                            <FontIcon Glyph="&#xE8B7;" FontSize="12" Foreground="{ThemeResource RowGlyphBlueBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="截图目录" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="打开保存截图的文件夹"/>
-                                        </StackPanel>
-                                        <Button Grid.Column="2" Content="打开" Click="OnOpenFolder"
-                                                Style="{StaticResource QuietButtonStyle}" FontSize="11.5" VerticalAlignment="Center"/>
-                                    </Grid>
-                                    <Rectangle Style="{StaticResource SettingsDividerStyle}"/>
-                                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                        <Border Style="{StaticResource RowTileTealStyle}">
-                                            <FontIcon Glyph="&#xE838;" FontSize="12" Foreground="{ThemeResource RowGlyphTealBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="安装目录" Style="{StaticResource SettingsRowTitleStyle}"/>
-                                            <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="定位 SnapFlow 的安装位置"/>
-                                        </StackPanel>
-                                        <Button Grid.Column="2" Content="打开" Click="OnOpenAppDir"
-                                                Style="{StaticResource QuietButtonStyle}" FontSize="11.5" VerticalAlignment="Center"/>
-                                    </Grid>
-                                </StackPanel>
+                                <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                    <Border Style="{StaticResource RowTileTealStyle}">
+                                        <FontIcon Glyph="&#xE838;" FontSize="12" Foreground="{ThemeResource RowGlyphTealBrush}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="安装目录" Style="{StaticResource SettingsRowTitleStyle}"/>
+                                        <TextBlock Style="{StaticResource SettingsRowHintStyle}"
+                                                   Text="定位 SnapFlow 的安装位置"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Content="打开" Click="OnOpenAppDir"
+                                            Style="{StaticResource QuietButtonStyle}" FontSize="11.5" VerticalAlignment="Center"/>
+                                </Grid>
                             </Border>
                         </StackPanel>
 
@@ -1212,7 +983,7 @@
                                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                             <TextBlock Text="导出诊断包" Style="{StaticResource SettingsRowTitleStyle}"/>
                                             <TextBlock Style="{StaticResource SettingsRowHintStyle}"
-                                                       Text="打包运行日志、系统信息与脱敏设置（自动隐藏 API 密钥）"/>
+                                                       Text="打包运行日志、系统信息与脱敏设置（历史文件如有旧密钥自动隐藏）"/>
                                         </StackPanel>
                                         <Button x:Name="ExportDiagButton" Grid.Column="2" Content="导出…" Click="OnExportDiagnostics"
                                                 Style="{StaticResource QuietButtonStyle}" FontSize="11.5" VerticalAlignment="Center"/>

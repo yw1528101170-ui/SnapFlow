@@ -317,6 +317,7 @@ internal static class CaptureService
                     gdi.Bitmap.Dispose();
                     if (++_gdiBlankStreak >= 2)
                     {
+                        _gdiBlankStreak = 0;
                         _skipGdiUntil = Environment.TickCount64 + 600_000;
                     }
 
@@ -451,7 +452,15 @@ internal static class CaptureService
             }
 
             var bitmapResult = await completion.Task;
-            return new CapturedFrame(bitmapResult, ImageBytes.ReadBgra(bitmapResult));
+            try
+            {
+                return new CapturedFrame(bitmapResult, ImageBytes.ReadBgra(bitmapResult));
+            }
+            catch
+            {
+                bitmapResult.Dispose();
+                throw;
+            }
         }
         finally
         {
@@ -470,63 +479,28 @@ internal static class CaptureService
             throw new InvalidOperationException("显示器尺寸无效。");
         }
 
-        var info = new NativeMethods.BitmapInfo
-        {
-            Header = new NativeMethods.BitmapInfoHeader
-            {
-                BiSize = 40,
-                BiWidth = monitor.Width,
-                BiHeight = -monitor.Height,
-                BiPlanes = 1,
-                BiBitCount = 32,
-                BiCompression = NativeMethods.BiRgb,
-            },
-        };
         var screen = NativeMethods.GetDC(IntPtr.Zero);
         if (screen == IntPtr.Zero)
         {
             throw new InvalidOperationException("GetDC 失败。");
         }
 
-        var memory = NativeMethods.CreateCompatibleDC(screen);
-        var dib = NativeMethods.CreateDIBSection(screen, ref info, 0, out var bits, IntPtr.Zero, 0);
-        if (memory == IntPtr.Zero || dib == IntPtr.Zero || bits == IntPtr.Zero)
-        {
-            if (dib != IntPtr.Zero)
-            {
-                NativeMethods.DeleteObject(dib);
-            }
-
-            if (memory != IntPtr.Zero)
-            {
-                NativeMethods.DeleteDC(memory);
-            }
-
-            NativeMethods.ReleaseDC(IntPtr.Zero, screen);
-            throw new InvalidOperationException("CreateDIBSection 失败。");
-        }
-
-        var previous = NativeMethods.SelectObject(memory, dib);
         try
         {
-            if (!NativeMethods.BitBlt(
-                    memory, 0, 0, monitor.Width, monitor.Height,
-                    screen, monitor.X, monitor.Y,
-                    NativeMethods.SrcCopy | NativeMethods.CaptureBlt))
+            using var dib = DibSection.TryCreate(monitor.Width, monitor.Height, screen)
+                ?? throw new InvalidOperationException("CreateDIBSection 失败。");
+            if (!dib.BitBltFrom(screen, monitor.X, monitor.Y, NativeMethods.SrcCopy | NativeMethods.CaptureBlt))
             {
                 throw new InvalidOperationException("BitBlt 失败。");
             }
 
             var pixels = new byte[monitor.Width * monitor.Height * 4];
-            Marshal.Copy(bits, pixels, 0, pixels.Length);
+            dib.CopyTo(pixels);
             var bitmap = ImageBytes.FromBgra(pixels, monitor.Width, monitor.Height);
             return new CapturedFrame(bitmap, pixels);
         }
         finally
         {
-            NativeMethods.SelectObject(memory, previous);
-            NativeMethods.DeleteObject(dib);
-            NativeMethods.DeleteDC(memory);
             NativeMethods.ReleaseDC(IntPtr.Zero, screen);
         }
     }
@@ -538,52 +512,22 @@ internal static class CaptureService
             return null;
         }
 
-        var info = new NativeMethods.BitmapInfo
-        {
-            Header = new NativeMethods.BitmapInfoHeader
-            {
-                BiSize = 40,
-                BiWidth = width,
-                BiHeight = -height,
-                BiPlanes = 1,
-                BiBitCount = 32,
-                BiCompression = NativeMethods.BiRgb,
-            },
-        };
         var screen = NativeMethods.GetDC(IntPtr.Zero);
         if (screen == IntPtr.Zero)
         {
             return null;
         }
 
-        var memory = NativeMethods.CreateCompatibleDC(screen);
-        var dib = NativeMethods.CreateDIBSection(screen, ref info, 0, out var bits, IntPtr.Zero, 0);
-        if (memory == IntPtr.Zero || dib == IntPtr.Zero || bits == IntPtr.Zero)
-        {
-            if (dib != IntPtr.Zero)
-            {
-                NativeMethods.DeleteObject(dib);
-            }
-
-            if (memory != IntPtr.Zero)
-            {
-                NativeMethods.DeleteDC(memory);
-            }
-
-            NativeMethods.ReleaseDC(IntPtr.Zero, screen);
-            return null;
-        }
-
-        var previous = NativeMethods.SelectObject(memory, dib);
         try
         {
-            if (!NativeMethods.BitBlt(memory, 0, 0, width, height, screen, x, y, NativeMethods.SrcCopy | NativeMethods.CaptureBlt))
+            using var dib = DibSection.TryCreate(width, height, screen);
+            if (dib == null || !dib.BitBltFrom(screen, x, y, NativeMethods.SrcCopy | NativeMethods.CaptureBlt))
             {
                 return null;
             }
 
             var pixels = new byte[width * height * 4];
-            Marshal.Copy(bits, pixels, 0, pixels.Length);
+            dib.CopyTo(pixels);
             for (var i = 3; i < pixels.Length; i += 4)
             {
                 pixels[i] = 255;
@@ -593,9 +537,6 @@ internal static class CaptureService
         }
         finally
         {
-            NativeMethods.SelectObject(memory, previous);
-            NativeMethods.DeleteObject(dib);
-            NativeMethods.DeleteDC(memory);
             NativeMethods.ReleaseDC(IntPtr.Zero, screen);
         }
     }

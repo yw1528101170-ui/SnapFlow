@@ -10,6 +10,7 @@ public sealed class AppHost
     // 窗口统一按需惰性构建：冷启动时避免提前构造大型 WinUI XAML 树，缩短启动耗时并降低初始常驻内存。
     private HistoryWindow? _history;
     private SettingsWindow? _settingsWindow;
+    private WelcomeWindow? _welcomeWindow;
     private OverlayWindow? _overlay;
     private readonly ToastWindow _toast;
     private readonly MessageWindow _message;
@@ -30,7 +31,6 @@ public sealed class AppHost
     private bool _shuttingDown;
     private Task? _purgeLoop;
     private readonly PostCapturePipeline _pipeline;
-    private AiVisionWindow? _aiVisionWindow;
     // 密码库会话与主窗口：窗口与 SettingsWindow 一样惰性创建，会话在组合根就位。
     private VaultSession? _vault;
     private PasswordWindow? _passwordWindow;
@@ -55,7 +55,6 @@ public sealed class AppHost
         // 又依赖 PinManager——必须保证首个后台清理任务启动时三者都已就位。
         _toast = new ToastWindow();
         _pipeline = new PostCapturePipeline([
-            new AiVisionCaptureHandler(),
             new TranslateCaptureHandler(),
             new ExtractTextCaptureHandler(),
             new ExtractCodeCaptureHandler(),
@@ -80,7 +79,7 @@ public sealed class AppHost
             });
         App.SessionLockedSink = _message;
         _clipboard = new ClipboardService(_message.Handle) { Paused = settings.Paused };
-        _pins = new PinManager(_clipboard, _toast, Track, OpenAiVision);
+        _pins = new PinManager(_clipboard, _toast, Track);
         _store = new HistoryStore(
             AppPaths.Database,
             AppPaths.Images,
@@ -134,17 +133,17 @@ public sealed class AppHost
             _ingest,
             _clipboard,
             () => _settings,
-            () => _history?.IsOpen == true || _settingsWindow?.AppWindow.IsVisible == true || _toast.AppWindow.IsVisible,
+            () => _history?.IsOpen == true || _settingsWindow?.AppWindow.IsVisible == true || _welcomeWindow?.AppWindow.IsVisible == true || _toast.AppWindow.IsVisible,
             () =>
             {
                 _history?.Dismiss();
                 _settingsWindow?.Dismiss();
+                _welcomeWindow?.AppWindow.Hide();
             },
             record => _history?.NotifyInserted(record),
             RememberImage,
             PinFile,
             PinText,
-            OpenAiVision,
             _lifetime.Token);
         // 设置的应用器最后创建（依赖上面全部就位）；启动清理任务从此挂到它上面
         _settingsApplier = new SettingsApplier(
@@ -161,7 +160,6 @@ public sealed class AppHost
         Track(Task.Run(() => _settingsApplier.PurgeAll(settings.RetentionDays)));
         _trayController = new TrayController(
             EnsureHistory,
-            () => _history,
             _pins,
             _tray,
             _capture,
@@ -169,14 +167,8 @@ public sealed class AppHost
             () => _settings,
             Track,
             EnsureSettingsWindow,
-            Restart,
             Shutdown,
-            () =>
-            {
-                ClearHistory();
-            },
             _toast,
-            _message.Handle,
             () => _vault?.IsUnlocked == true,
             ToggleVault,
             () =>
@@ -189,6 +181,11 @@ public sealed class AppHost
 
     public AppSettings Settings => _settings;
     public bool IsPaused => _settings.Paused;
+    public event Action? SettingsChanged
+    {
+        add => _settingsApplier.Changed += value;
+        remove => _settingsApplier.Changed -= value;
+    }
 
     /// <summary>最近一次硬件采样（OSD 关闭时可能为 null），供设置页仿真预览使用。</summary>
     internal HardwareMetrics? CurrentMetrics => _osd.LastMetrics;
@@ -203,16 +200,11 @@ public sealed class AppHost
         SensitiveForeground.SetIgnored(_settings.IgnoredProcesses);
         SensitiveForeground.SetRecordTerminals(_settings.RecordTerminals);
         _clipboard.Listen();
-        // 浏览器自动填充桥：常驻监听命名管道；关联确认用 MessageBox（密码库窗口可能未打开）。
+        // 浏览器自动填充桥：常驻监听命名管道；关联确认优先走密码库窗口玻璃弹窗。
         _vaultBridge = new VaultBridge(_queue, Vault, () => _settings);
         _vaultBridge.PairRequested += (pairId, displayName) =>
         {
-            var res = NativeMethods.MessageBox(
-                _message.Handle,
-                $"浏览器「{displayName}」请求关联 SnapFlow 密码库。\n\n关联后即可在你解锁密码库时读取匹配站点的凭据。\n\n只在你亲自安装并启用扩展时才允许。",
-                "SnapFlow - 浏览器关联确认",
-                NativeMethods.MbYesNo | NativeMethods.MbIconQuestion | NativeMethods.MbDefButton2);
-            _vaultBridge!.CompletePair(pairId, res == NativeMethods.IdYes);
+            _ = HandleVaultPairRequestAsync(pairId, displayName);
         };
         _vaultBridge.Start();
         // 安装向导勾选的自启项只写得到注册表：仅在首次初始化（设置文件尚不存在、还没有用户偏好）时采纳，
@@ -255,21 +247,37 @@ public sealed class AppHost
                 return;
             }
 
-            _toast.Show($"SnapFlow 已在运行中 ({_settings.RegionHotkey} 截图, {_settings.HistoryHotkey} 历史)");
-            EnsureHistory().Present(PasteTarget.Capture());
+            _toast.Show($"SnapFlow 已在后台运行（{_settings.RegionHotkey} 截图 · 点击右下角托盘图标打开菜单）");
+            EnsureSettingsWindow().Show(null);
         }));
+        var openedStartupFile = false;
         if (!string.IsNullOrWhiteSpace(App.StartupFile) && File.Exists(App.StartupFile))
         {
             var initialFile = App.StartupFile;
             App.StartupFile = null;
+            openedStartupFile = true;
             _queue.TryEnqueue(() => OpenMarkdown(initialFile));
         }
         Track(Task.Run(CaptureService.Warmup));
         Track(Task.Run(() => _ingest.RefreshLegacyAsync(_lifetime.Token)));
         Log.Info($"SnapFlow ready hwnd={_message.Handle} {_settings.RegionHotkey} {_settings.HistoryHotkey}");
+        var devMode = false;
+#if DEBUG
+        devMode = DevBridge.Enabled;
+#endif
         if (error != null)
         {
             EnsureSettingsWindow().Show(error);
+        }
+        else if (SettingsService.IsFirstRun && !openedStartupFile && !devMode)
+        {
+            _queue.TryEnqueue(() =>
+            {
+                if (!_shuttingDown)
+                {
+                    (_welcomeWindow ??= new WelcomeWindow(this)).Present();
+                }
+            });
         }
 
 #if DEBUG
@@ -376,8 +384,8 @@ public sealed class AppHost
         Safe(() => _settingsWindow?.AllowClose());
         Safe(() =>
         {
-            _aiVisionWindow?.AllowClose();
-            _aiVisionWindow?.Close();
+            _welcomeWindow?.AllowClose();
+            _welcomeWindow?.Close();
         });
         // Markdown 窗口关闭前会把未保存内容落盘，所以必须先放行再关，
         // 否则 Closing 的取消会让进程退出卡在这一步。
@@ -386,7 +394,12 @@ public sealed class AppHost
             _markdownWindow?.AllowClose();
             _markdownWindow?.Close();
         });
-        Safe(() => _overlay?.AllowClose());
+        Safe(() =>
+        {
+            _overlay?.CancelPick();
+            _overlay?.AllowClose();
+            _overlay?.Close();
+        });
         Safe(_toast.AllowClose);
         Safe(_toast.Dispose);
 
@@ -407,6 +420,7 @@ public sealed class AppHost
 
         Safe(_osd.Dispose);
         Safe(_hardwareMonitor.Dispose);
+        Safe(_clipboard.Dispose);
         Safe(_store.Dispose);
         try
         {
@@ -685,15 +699,44 @@ public sealed class AppHost
         }
     }
 
+    public void SetRunAtStartup(bool enabled) => _settingsApplier.SetRunAtStartup(enabled);
+
+    public void MarkFirstRunCompleted()
+    {
+        if (!File.Exists(AppPaths.SettingsFile))
+        {
+            _settingsApplier.Save();
+        }
+    }
+
+    public void StartCaptureNow()
+    {
+        var target = PasteTarget.Capture();
+        Track(_capture.CaptureAsync(target, 0));
+    }
+
+    private async Task HandleVaultPairRequestAsync(string pairId, string displayName)
+    {
+        var accepted = false;
+        try
+        {
+            var passwordWindow = EnsurePasswordWindow();
+            passwordWindow.Present();
+            accepted = await passwordWindow.ShowPairConfirmAsync(displayName);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex);
+        }
+        finally
+        {
+            _vaultBridge?.CompletePair(pairId, accepted);
+        }
+    }
+
     public void PinFile(string? path) => _pins.PinFile(path);
 
     public void PinText(string? text) => _pins.PinText(text);
-
-    public void OpenAiVision(byte[] png, string? prompt = null)
-    {
-        _aiVisionWindow ??= new AiVisionWindow(this);
-        Track(_aiVisionWindow.AnalyzeAsync(png, prompt));
-    }
 
     public void ShowSettings(string? error = null)
     {
@@ -707,20 +750,12 @@ public sealed class AppHost
         _markdownWindow.Present(path);
     }
 
-    /// <summary>把一段文本（如 AI 视觉结果）以新笔记草稿方式打开在 Markdown 窗口里。</summary>
-    public void OpenMarkdownDraft(string content, string? suggestedTitle = null)
-    {
-        _markdownWindow ??= new MarkdownWindow(this);
-        _markdownWindow.PresentDraft(content, suggestedTitle);
-    }
-
     /// <summary>记下最近编辑的笔记，下次按热键直接接着打开并加入最近列表。</summary>
     public void RememberMarkdownPath(string path)
     {
-        var changed = !string.Equals(_settings.LastMarkdownPath, path, StringComparison.OrdinalIgnoreCase);
-        _settings.LastMarkdownPath = path;
-
-        var recent = _settings.RecentMarkdown ??= [];
+        var current = _settings;
+        var changed = !string.Equals(current.LastMarkdownPath, path, StringComparison.OrdinalIgnoreCase);
+        var recent = current.RecentMarkdown is null ? new List<string>() : [.. current.RecentMarkdown];
         var existingIndex = recent.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
         if (existingIndex != 0)
         {
@@ -738,10 +773,14 @@ public sealed class AppHost
             changed = true;
         }
 
-        if (changed)
+        if (!changed)
         {
-            _settingsApplier.Save();
+            return;
         }
+
+        current.LastMarkdownPath = path;
+        current.RecentMarkdown = recent;
+        _settingsApplier.Save();
     }
 
     public void ClearRecentMarkdown()
@@ -752,6 +791,37 @@ public sealed class AppHost
         }
 
         _settings.RecentMarkdown.Clear();
+        _settingsApplier.Save();
+    }
+
+    public void SaveMarkdownReaderPrefs(int fontSize, string measure)
+    {
+        var clamped = Math.Clamp(fontSize, 12, 24);
+        var normalizedMeasure = string.Equals(measure, "wide", StringComparison.OrdinalIgnoreCase) ? "wide" : "standard";
+        if (_settings.MarkdownFontSize == clamped && _settings.MarkdownMeasure == normalizedMeasure)
+        {
+            return;
+        }
+
+        _settings.MarkdownFontSize = clamped;
+        _settings.MarkdownMeasure = normalizedMeasure;
+        _settingsApplier.Save();
+    }
+
+    public void SaveMarkdownWindowBounds(int? widthDip, int? heightDip, bool maximized)
+    {
+        var nextWidth = widthDip.HasValue ? Math.Clamp(widthDip.Value, 560, 3840) : _settings.MarkdownWindowWidth;
+        var nextHeight = heightDip.HasValue ? Math.Clamp(heightDip.Value, 420, 2160) : _settings.MarkdownWindowHeight;
+        if (_settings.MarkdownWindowWidth == nextWidth
+            && _settings.MarkdownWindowHeight == nextHeight
+            && _settings.MarkdownWindowMaximized == maximized)
+        {
+            return;
+        }
+
+        _settings.MarkdownWindowWidth = nextWidth;
+        _settings.MarkdownWindowHeight = nextHeight;
+        _settings.MarkdownWindowMaximized = maximized;
         _settingsApplier.Save();
     }
 

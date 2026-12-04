@@ -421,19 +421,10 @@ internal static class SelfTest
                 RetentionDays = 30,
                 RegionHotkey = "Alt+A",
                 IgnoredProcesses = ["chrome.exe", "chrome"],
-                AiApiUrl = "https://api.deepseek.com/v1",
-                AiApiKey = "sk-test-123456",
-                AiModel = "deepseek-chat",
-                AiPrompt = "测试提示词",
             });
             var loaded = SettingsService.Load(settingsPath);
             Expect(loaded.Paused && loaded.RetentionDays == 30 && loaded.RegionHotkey == "Alt+A", "设置往返", failures);
-            Expect(loaded.AiApiUrl == "https://api.deepseek.com/v1" && loaded.AiApiKey == "sk-test-123456" && loaded.AiModel == "deepseek-chat" && loaded.AiPrompt == "测试提示词", "AI设置往返", failures);
             Expect(loaded.IgnoredProcesses.Count == 1 && loaded.IgnoredProcesses[0] == "chrome.exe", "排除程序会合并同名", failures);
-
-            // 设置持久化回归：AI Key 必须以 DPAPI 密文落盘，且读回仍是明文（供 AI 请求使用）。
-            var storedJson = File.ReadAllText(settingsPath);
-            Expect(!storedJson.Contains("sk-test-123456", StringComparison.Ordinal) && storedJson.Contains("dpapi:", StringComparison.Ordinal), "AI Key 以 DPAPI 密文落盘", failures);
 
             // 回归：坏设置文件要备份后回退默认值并给出可见错误，而不是静默清空配置。
             var brokenPath = Path.Combine(root, "settings-broken.json");
@@ -717,10 +708,6 @@ internal static class SelfTest
 
         var tokenRegex = new System.Text.RegularExpressions.Regex(@"(?i)\b(?:sk-[a-zA-Z0-9]{20,}|ghp_[a-zA-Z0-9]{20,}|bearer\s+[a-zA-Z0-9_\-\.]{20,})\b");
         Expect(tokenRegex.IsMatch("api_key = sk-1234567890abcdefghijklmn"), "Token正则匹配", failures);
-
-        // 3. AI 视觉服务测试
-        var noKeyMsg = AiVisionService.AskVisionAsync([], "test", new AppSettings { AiApiKey = "" }).GetAwaiter().GetResult();
-        Expect(noKeyMsg.Contains("尚未配置 AI API Key"), "AI未配置Key提示", failures);
     }
 
         private static void CheckPhase3(List<string> failures)

@@ -30,31 +30,33 @@ public sealed partial class MarkdownWindow
                 return;
             }
 
-            if (result.TooLarge)
-            {
-                _host.Toast.Show(result.Message);
-                return;
-            }
-
             var text = result.Text;
             var encoding = result.Encoding;
             var restoredDraft = false;
 
-            var draft = MarkdownFileStore.TryRecoverDraft(path);
-            if (draft is not null && !string.Equals(draft.Text, result.Text, StringComparison.Ordinal))
+            if (!result.TooLarge)
             {
-                if (await AskRestoreDraftAsync(draft))
+                var draft = MarkdownFileStore.TryRecoverDraft(path);
+                if (draft is not null && !string.Equals(draft.Text, result.Text, StringComparison.Ordinal))
                 {
-                    text = draft.Text;
-                    encoding = draft.Encoding;
-                    restoredDraft = true;
-                }
-                else
-                {
-                    MarkdownFileStore.ClearDraft(path);
+                    if (await AskRestoreDraftAsync(draft))
+                    {
+                        text = draft.Text;
+                        encoding = draft.Encoding;
+                        restoredDraft = true;
+                    }
+                    else
+                    {
+                        MarkdownFileStore.ClearDraft(path);
+                    }
                 }
             }
+            else
+            {
+                _host.Toast.Show(result.Message);
+            }
 
+            _isReadOnlyDocument = result.TooLarge;
             _session.Open(path, result.Text, result.Encoding, MarkdownFileStore.TryStamp(path));
             if (restoredDraft)
             {
@@ -67,12 +69,13 @@ public sealed partial class MarkdownWindow
             _autoSave?.Stop();
             _host.RememberMarkdownPath(path);
             SyncDocumentFolder(path);
+            SyncModeToggleVisibility();
 
             if (_bridge?.IsReady == true)
             {
-                _bridge.SetMarkdown(text);
+                _bridge.SetMarkdown(text, readOnly: _isReadOnlyDocument);
                 _pendingText = null;
-                UpdateStatus(restoredDraft ? "已恢复草稿，记得保存" : "已打开");
+                UpdateStatus(_isReadOnlyDocument ? "只读预览" : (restoredDraft ? "已恢复草稿，记得保存" : "已打开"));
             }
 
             UpdateChrome();
@@ -85,16 +88,16 @@ public sealed partial class MarkdownWindow
         }
     }
 
-    /// <summary>另存为：有内容就换路径重写，没内容也让用户先挑个位置。</summary>
+    /// <summary>另存为：先同步编辑器实时文本，有内容就换路径重写。</summary>
     private async Task SaveAsAsync()
     {
+        await SyncEditorTextAsync();
         if (_session.Path is null && _session.Text.Length == 0)
         {
             UpdateStatus("空文档，无需另存");
             return;
         }
 
-        await SyncEditorTextAsync();
         await SaveToNewPathAsync();
     }
 
@@ -255,6 +258,69 @@ public sealed partial class MarkdownWindow
             _session.MarkEdited(latest);
             UpdateMeta();
         }
+    }
+
+    private async void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            return;
+        }
+
+        if (_checkingExternal || !_open || _session.Path is null || _bridge?.IsReady != true)
+        {
+            return;
+        }
+
+        if (!HasExternalChange())
+        {
+            return;
+        }
+
+        _checkingExternal = true;
+        try
+        {
+            if (!_session.IsDirty)
+            {
+                await ReloadCurrentFileAsync(preserveScroll: true);
+                UpdateStatus("已在外部更新，已自动刷新");
+            }
+            else
+            {
+                _bridge.NotifyExternalChanged(true);
+            }
+        }
+        finally
+        {
+            _checkingExternal = false;
+        }
+    }
+
+    private async Task ReloadCurrentFileAsync(bool preserveScroll)
+    {
+        var path = _session.Path;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var result = await MarkdownFileStore.ReadAsync(path);
+        if (!result.Ok)
+        {
+            _host.Toast.Show(result.Message);
+            return;
+        }
+
+        _isReadOnlyDocument = result.TooLarge;
+        _session.Open(path, result.Text, result.Encoding, MarkdownFileStore.TryStamp(path));
+        _lastLoadedText = result.Text;
+        _autoSaveSuspended = false;
+        _autoSave?.Stop();
+        SyncModeToggleVisibility();
+        _bridge?.SetMarkdown(result.Text, readOnly: _isReadOnlyDocument, preserveScroll: preserveScroll);
+        _bridge?.NotifyExternalChanged(false);
+        UpdateChrome();
+        UpdateStatus(_isReadOnlyDocument ? "只读预览" : "已重新加载");
     }
 
     private bool HasExternalChange()
@@ -425,6 +491,28 @@ public sealed partial class MarkdownWindow
                 else
                 {
                     await SaveAsync(silent: true);
+                    if (_session.IsDirty && HasExternalChange())
+                    {
+                        var choice = await AskConflictAsync();
+                        if (choice == ContentDialogResult.None)
+                        {
+                            return;
+                        }
+
+                        if (choice == ContentDialogResult.Secondary)
+                        {
+                            await SaveToNewPathAsync();
+                        }
+                        else
+                        {
+                            await WriteAsync(silent: false, allowFallback: true);
+                        }
+
+                        if (_session.IsDirty)
+                        {
+                            return;
+                        }
+                    }
                 }
             }
         }
@@ -434,12 +522,14 @@ public sealed partial class MarkdownWindow
         }
 
         _session.Reset();
+        _isReadOnlyDocument = false;
         _suggestedFileName = null;
         _lastLoadedText = string.Empty;
         _pendingText = null;
         _metaTimer?.Stop();
         _restoreLastDone = false;
         SyncDocumentFolder(null);
+        SyncModeToggleVisibility();
         _bridge?.SetMarkdown(string.Empty);
         UpdateChrome();
         UpdateStatus("就绪");
@@ -448,9 +538,9 @@ public sealed partial class MarkdownWindow
 
     // ── 最近打开与拖放打开 ────────────────────────────────────────────────
 
-    private void OnRecentFlyoutOpening(object sender, object e)
+    private void PopulateRecentSubMenu()
     {
-        RecentFlyout.Items.Clear();
+        RecentSubMenu.Items.Clear();
         var recent = _host.Settings.RecentMarkdown;
         var added = 0;
 
@@ -468,13 +558,13 @@ public sealed partial class MarkdownWindow
             };
             ToolTipService.SetToolTip(item, targetPath);
             item.Click += (_, _) => _ = OpenWithProtectionAsync(targetPath);
-            RecentFlyout.Items.Add(item);
+            RecentSubMenu.Items.Add(item);
             added++;
         }
 
         if (added == 0)
         {
-            RecentFlyout.Items.Add(new MenuFlyoutItem
+            RecentSubMenu.Items.Add(new MenuFlyoutItem
             {
                 Text = "暂无最近打开的笔记",
                 IsEnabled = false,
@@ -482,10 +572,10 @@ public sealed partial class MarkdownWindow
             return;
         }
 
-        RecentFlyout.Items.Add(new MenuFlyoutSeparator());
+        RecentSubMenu.Items.Add(new MenuFlyoutSeparator());
         var clear = new MenuFlyoutItem { Text = "清空最近记录" };
         clear.Click += (_, _) => _host.ClearRecentMarkdown();
-        RecentFlyout.Items.Add(clear);
+        RecentSubMenu.Items.Add(clear);
     }
 
     private async void OnWindowDragOver(object sender, DragEventArgs e)
@@ -548,10 +638,11 @@ public sealed partial class MarkdownWindow
         || string.Equals(ext, ".markdown", StringComparison.OrdinalIgnoreCase)
         || string.Equals(ext, ".txt", StringComparison.OrdinalIgnoreCase);
 
-    // ── 更多菜单：导出 PDF / HTML、另存为、定位文件夹 ─────────────────────
+    // ── 文件与导出菜单 ─────────────────────────────────────────────────────
 
-    private void OnMoreFlyoutOpening(object sender, object e)
+    private void OnFileFlyoutOpening(object sender, object e)
     {
+        PopulateRecentSubMenu();
         var ready = _bridge?.IsReady == true;
         ExportPdfItem.IsEnabled = ready;
         ExportHtmlItem.IsEnabled = ready;
@@ -662,6 +753,8 @@ public sealed partial class MarkdownWindow
     private static string BuildStandaloneHtml(string title, string bodyHtml)
     {
         var safeTitle = System.Net.WebUtility.HtmlEncode(title);
+        var hljsCss = TryReadDistStyle("js/highlight.js/styles/github.min.css");
+        var katexCss = TryReadDistStyle("js/katex/katex.min.css");
         return $$"""
             <!DOCTYPE html>
             <html lang="zh-CN">
@@ -670,24 +763,44 @@ public sealed partial class MarkdownWindow
             <meta name="viewport" content="width=device-width, initial-scale=1" />
             <title>{{safeTitle}}</title>
             <style>
-              body { margin: 0; padding: 36px 24px 64px; background: #fff; color: #1e2126;
-                     font: 16px/1.8 "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif; }
+              body { margin: 0; padding: 36px 24px 64px; background: #fff; color: #1b1f26;
+                     font: 16px/1.82 "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif; }
               main { max-width: 820px; margin: 0 auto; }
-              h1, h2, h3, h4 { line-height: 1.35; margin: 1.4em 0 .6em; }
-              h2 { border-bottom: 1px solid #e9ebef; padding-bottom: .3em; }
-              pre, code { font-family: Consolas, "Cascadia Mono", monospace; background: #f6f7f9; border-radius: 6px; }
-              code { padding: 2px 6px; font-size: .9em; }
-              pre { padding: 14px 16px; overflow-x: auto; }
+              h1, h2, h3, h4, h5, h6 { line-height: 1.35; margin: 1.4em 0 .55em; font-weight: 600; }
+              h2 { border-bottom: 1px solid #e6e9f0; padding-bottom: .3em; }
+              pre, code { font-family: "Cascadia Mono", Consolas, monospace; background: #f6f8fb; border-radius: 6px; }
+              code { padding: 2px 6px; font-size: .88em; }
+              pre { padding: 14px 16px; overflow-x: auto; border: 1px solid #e6e9f0; border-radius: 10px; }
               pre code { padding: 0; background: transparent; }
-              blockquote { margin: 1em 0; padding: 8px 16px; border-left: 3px solid #2f6bff; background: #f7f8fa; }
+              blockquote { margin: 1em 0; padding: 10px 16px; border-left: 3px solid #2D6EFA; background: #f6f8fc; border-radius: 0 8px 8px 0; }
               table { border-collapse: collapse; width: 100%; margin: 1em 0; }
-              th, td { border: 1px solid #e9ebef; padding: 8px 12px; text-align: left; }
+              th, td { border: 1px solid #e6e9f0; padding: 8px 12px; text-align: left; }
+              th { background: #f6f8fb; }
               img { max-width: 100%; border-radius: 8px; }
-              hr { border: 0; border-top: 1px solid #e9ebef; margin: 1.6em 0; }
+              hr { border: 0; border-top: 1px solid #e6e9f0; margin: 1.6em 0; }
+              .sf-fm { margin: 0 0 24px; border: 1px solid #e6e9f0; border-radius: 10px; background: #f8f9fc; font-size: 13px; }
+              .sf-fm-summary { padding: 10px 14px; font-weight: 600; cursor: pointer; }
+              .sf-fm-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; padding: 10px 14px; border-top: 1px solid #e6e9f0; }
+              .sf-fm-key { color: #868e9c; }
+              {{hljsCss}}
+              {{katexCss}}
             </style>
             </head>
             <body><main>{{bodyHtml}}</main></body>
             </html>
             """;
+    }
+
+    private static string TryReadDistStyle(string relativePath)
+    {
+        try
+        {
+            var full = Path.Combine(EditorAssets.DistRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            return File.Exists(full) ? File.ReadAllText(full) : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
     }
 }

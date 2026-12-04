@@ -11,10 +11,21 @@ public sealed class VaultBridgeProtocolTests
     [InlineData("", "https://a.com", false)]
     [InlineData("https://a.com", "", false)]
     [InlineData("example.com", "https://example.com/signin", true)]            // 用户手存的裸域名
+    [InlineData("localhost:3000/login", "http://localhost:8080/signin", true)] // 裸主机+端口
     [InlineData("example.com", "https://evilexample.com", false)]
     public void UrlMatches_MatchesHostWithSubdomainSuffix(string entryUrl, string requestUrl, bool expected)
     {
         Assert.Equal(expected, VaultBridgeProtocol.UrlMatches(entryUrl, requestUrl));
+    }
+
+    [Theory]
+    [InlineData("https://example.com", "http://www.example.com/login", true)]
+    [InlineData("https://github.com", "https://api.github.com/login", false)]
+    [InlineData("localhost:3000", "http://localhost:3000/login", true)]
+    [InlineData("", "https://example.com", false)]
+    public void ExactHostMatches_RejectsSubdomainReuse(string entryUrl, string requestUrl, bool expected)
+    {
+        Assert.Equal(expected, VaultBridgeProtocol.ExactHostMatches(entryUrl, requestUrl));
     }
 
     [Fact]

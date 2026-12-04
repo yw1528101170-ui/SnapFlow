@@ -174,6 +174,11 @@ public static class VaultImportExport
             {
                 return VaultMessages.ImportFieldTooLong(rowNumber, "备注");
             }
+
+            if (row.Totp.Length > VaultLimits.MaxFieldChars)
+            {
+                return VaultMessages.ImportFieldTooLong(rowNumber, "两步验证密钥");
+            }
         }
 
         return null;
@@ -269,7 +274,7 @@ public static class VaultImportExport
                     field.Append(ch);
                 }
             }
-            else if (ch == '"')
+            else if (ch == '"' && field.Length == 0)
             {
                 inQuotes = true;
             }

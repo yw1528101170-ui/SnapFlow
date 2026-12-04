@@ -4,26 +4,20 @@ internal enum TrayCommand : uint
 {
     None = 0,
     CaptureNow = 1,
-    CaptureDelay1 = 11,
-    CaptureDelay2 = 12,
     CaptureDelay3 = 13,
     CaptureDelay5 = 14,
     CaptureDelay10 = 15,
     ShowHistory = 20,
-    ClearHistory = 21,
     ShowVault = 22,
     LockVault = 23,
     ShowMarkdown = 24,
-    OpenFolder = 30,
     ClosePins = 31,
     RestoreGhostPins = 32,
     ToggleOsd = 35,
     OsdDisplayPrimary = 38,
     OsdDisplayFollowCursor = 39,
     TogglePause = 40,
-    ToggleStartup = 41,
     ShowSettings = 42,
-    Restart = 50,
     Exit = 51,
 }
 
@@ -137,80 +131,53 @@ internal sealed class TrayIcon : IDisposable
     private TrayCommand ShowNativeMenu(in TrayMenuContext ctx)
     {
         var menu = NativeMethods.CreatePopupMenu();
-        var delaySubmenu = NativeMethods.CreatePopupMenu();
-        var osdSubmenu = NativeMethods.CreatePopupMenu();
-        var delayAttached = false;
-        var osdAttached = false;
+        var unattached = new List<IntPtr>();
         try
         {
-            // 1. 截图（设为加粗默认项，显示快捷键）
-            var captureText = string.IsNullOrWhiteSpace(ctx.RegionHotkey) ? "截图" : $"截图\t{ctx.RegionHotkey}";
-            Add(menu, (nuint)TrayCommand.CaptureNow, captureText);
-            NativeMethods.SetMenuDefaultItem(menu, (uint)TrayCommand.CaptureNow, 0);
-
-            // 2. 延时截图（二级子菜单收纳各个延时选项）
-            Add(delaySubmenu, (nuint)TrayCommand.CaptureDelay1, "1 秒");
-            Add(delaySubmenu, (nuint)TrayCommand.CaptureDelay2, "2 秒");
-            Add(delaySubmenu, (nuint)TrayCommand.CaptureDelay3, "3 秒");
-            Add(delaySubmenu, (nuint)TrayCommand.CaptureDelay5, "5 秒");
-            Add(delaySubmenu, (nuint)TrayCommand.CaptureDelay10, "10 秒");
-            NativeMethods.AppendMenu(menu, NativeMethods.MfPopup, (nuint)delaySubmenu, "延时截图");
-            delayAttached = true;
-
-            NativeMethods.AppendMenu(menu, NativeMethods.MfSeparator, 0, null);
-
-            // 3. 剪贴板历史与清理
-            var historyText = string.IsNullOrWhiteSpace(ctx.HistoryHotkey) ? "剪贴板历史" : $"剪贴板历史\t{ctx.HistoryHotkey}";
-            Add(menu, (nuint)TrayCommand.ShowHistory, historyText);
-            Add(menu, (nuint)TrayCommand.ClearHistory, "清空历史记录...");
-
-            NativeMethods.AppendMenu(menu, NativeMethods.MfSeparator, 0, null);
-
-            // 3.5 密码库
-            var vaultText = string.IsNullOrWhiteSpace(ctx.VaultHotkey) ? "密码库" : $"密码库\t{ctx.VaultHotkey}";
-            Add(menu, (nuint)TrayCommand.ShowVault, vaultText);
-            if (ctx.VaultUnlocked)
+            var rows = TrayMenuModel.Build(ctx);
+            foreach (var row in rows)
             {
-                Add(menu, (nuint)TrayCommand.LockVault, "锁定密码库");
+                switch (row.Kind)
+                {
+                    case TrayRowKind.Divider:
+                        NativeMethods.AppendMenu(menu, NativeMethods.MfSeparator, 0, null);
+                        break;
+                    case TrayRowKind.Header:
+                        Add(menu, 0, row.Label, disabled: true);
+                        break;
+                    case TrayRowKind.Toggle:
+                        Add(menu, (nuint)row.Command, row.Label, check: row.ToggleOn, disabled: !row.Enabled);
+                        break;
+                    case TrayRowKind.Chips:
+                    {
+                        var sub = NativeMethods.CreatePopupMenu();
+                        if (sub != IntPtr.Zero)
+                        {
+                            unattached.Add(sub);
+                            foreach (var chip in row.Chips)
+                            {
+                                Add(sub, (nuint)chip.Command, chip.Label, check: chip.Selected);
+                            }
+
+                            NativeMethods.AppendMenu(menu, NativeMethods.MfPopup, (nuint)sub, row.Label);
+                            unattached.Remove(sub);
+                        }
+                        break;
+                    }
+                    default:
+                    {
+                        var text = string.IsNullOrWhiteSpace(row.Hint)
+                            ? row.Label
+                            : $"{row.Label}\t{row.Hint}";
+                        Add(menu, (nuint)row.Command, text, disabled: !row.Enabled);
+                        if (row.Primary)
+                        {
+                            NativeMethods.SetMenuDefaultItem(menu, (uint)row.Command, 0);
+                        }
+                        break;
+                    }
+                }
             }
-
-            NativeMethods.AppendMenu(menu, NativeMethods.MfSeparator, 0, null);
-
-            // 4. 便捷工具
-            Add(menu, (nuint)TrayCommand.OpenFolder, "打开截图文件夹");
-            if (ctx.PinCount > 0)
-            {
-                Add(menu, (nuint)TrayCommand.ClosePins, $"关闭所有贴图 ({ctx.PinCount})");
-            }
-            else
-            {
-                Add(menu, (nuint)TrayCommand.ClosePins, "关闭所有贴图", disabled: true);
-            }
-            if (ctx.HasGhostPins)
-            {
-                Add(menu, (nuint)TrayCommand.RestoreGhostPins, "恢复贴图鼠标交互 (退出幽灵模式)");
-            }
-
-            // 5. 性能悬浮窗 (OSD)：位置固定为顶部居中（悬停展开），这里只剩开关与驻留屏幕
-            Add(osdSubmenu, (nuint)TrayCommand.ToggleOsd, "显示悬浮窗 (顶部居中, 悬停展开)", check: ctx.ShowOsd);
-            NativeMethods.AppendMenu(osdSubmenu, NativeMethods.MfSeparator, 0, null);
-            Add(osdSubmenu, (nuint)TrayCommand.OsdDisplayPrimary, "停靠在主显示器", check: !string.Equals(ctx.OsdDisplay, "FollowCursor", StringComparison.OrdinalIgnoreCase));
-            Add(osdSubmenu, (nuint)TrayCommand.OsdDisplayFollowCursor, "跟随鼠标所在屏幕", check: string.Equals(ctx.OsdDisplay, "FollowCursor", StringComparison.OrdinalIgnoreCase));
-            NativeMethods.AppendMenu(menu, NativeMethods.MfPopup, (nuint)osdSubmenu, "性能悬浮窗 (OSD)");
-            osdAttached = true;
-
-            NativeMethods.AppendMenu(menu, NativeMethods.MfSeparator, 0, null);
-
-            // 6. 状态与设置
-            Add(menu, (nuint)TrayCommand.TogglePause, "暂停记录", check: ctx.Paused);
-            Add(menu, (nuint)TrayCommand.ToggleStartup, "开机自启动", check: ctx.RunAtStartup);
-            Add(menu, (nuint)TrayCommand.ShowSettings, "设置...");
-
-            NativeMethods.AppendMenu(menu, NativeMethods.MfSeparator, 0, null);
-
-            // 7. 重启与退出
-            Add(menu, (nuint)TrayCommand.Restart, "重启应用");
-            Add(menu, (nuint)TrayCommand.Exit, "退出");
 
             NativeMethods.GetCursorPos(out var point);
             NativeMethods.SetForegroundWindow(_hwnd);
@@ -227,13 +194,9 @@ internal sealed class TrayIcon : IDisposable
         }
         finally
         {
-            if (!delayAttached && delaySubmenu != IntPtr.Zero)
+            foreach (var sub in unattached)
             {
-                NativeMethods.DestroyMenu(delaySubmenu);
-            }
-            if (!osdAttached && osdSubmenu != IntPtr.Zero)
-            {
-                NativeMethods.DestroyMenu(osdSubmenu);
+                NativeMethods.DestroyMenu(sub);
             }
             NativeMethods.DestroyMenu(menu);
         }
@@ -241,6 +204,7 @@ internal sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
+        TrayMenuWindow.DisposeActive();
         if (_added)
         {
             var data = CreateData();

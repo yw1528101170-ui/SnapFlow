@@ -1,7 +1,7 @@
 # SnapFlow (瞬流)
 
 <p align="center">
-  <b>轻量、现代的 Windows 智能截图、贴图、剪贴板、本地密码库、Markdown 笔记、AI 视觉与屏幕性能监控工具</b>
+  <b>轻量、现代的 Windows 智能截图、贴图、剪贴板、本地密码库、Markdown 笔记与屏幕性能监控工具</b>
 </p>
 
 <p align="center">
@@ -35,7 +35,6 @@
 - **滚动长截图 & 延时截图**：支持滚动网页/长列表自动拼接；托盘菜单提供 3 / 5 / 10 秒延时截图。
 - **离线 OCR & 条码识别**：本地毫秒级提取截图文字并支持翻译，另有一键解析屏幕二维码 / 条形码。
 - **屏幕取色器**：放大镜下实时显示像素 RGB / HEX，按 `C` 复制 HEX 色值，按 `Shift+C` 复制 `rgb(...)`。
-- **AI 视觉对话**：截图一键发送给多模态大模型，支持流式输出、多轮追问与 Markdown 渲染（在「设置 → AI 视觉」配置端点与密钥）。
 
 ### 效率工具箱
 - **剪贴板历史 (`Alt + V`)**：SQLite + 全文索引统一管理近期文本与图片记录，支持搜索、暂停记录、自动过滤密码管理器隐私标记（`ExcludeClipboardContentFromMonitorProcessing`）与终端进程。
@@ -104,10 +103,10 @@
 # 编译主程序（Release x64）
 dotnet build src/Jietu/Jietu.csproj -c Release --nologo
 
-# 运行单元测试（299 项）
+# 运行单元测试（284 项）
 dotnet test tests/Jietu.Tests/Jietu.Tests.csproj -c Release --nologo
 
-# 运行 Markdown 宿主页无头冒烟检查（16 项）
+# 运行 Markdown 宿主页无头冒烟检查（14 项）
 node scripts/markdown-page-smoke.js
 
 # 运行程序内置自检
@@ -132,7 +131,7 @@ node scripts/markdown-page-smoke.js
 | :--- | :--- | :--- |
 | XAML 布局 / 样式 / 颜色 | VS `F5` + XAML 热重载 | 平台选 `x64`，启动配置选 `SnapFlow (dev)` |
 | C# 逻辑 / 新窗口 / `x:Bind` | `.\scripts\dev.ps1` | 源码保存后自动构建并同步到 `.dev-run\app` 优雅重启，不锁 `bin\` 且自动避让 VS 调试器 |
-| Markdown 宿主页脚本 | `node scripts/markdown-page-smoke.js` | 用最小 DOM 桩验证 [index.html](src/Jietu/Assets/vditor-host/index.html) 的内联逻辑（16 项断言） |
+| Markdown 宿主页脚本 | `node scripts/markdown-page-smoke.js` | 用最小 DOM 桩验证 [index.html](src/Jietu/Assets/vditor-host/index.html) 与 `Assets/vditor-host/js/` 模块逻辑（14 项断言） |
 | 窗口 UI 冒烟 | `.\scripts\ui-smoke.ps1` | 启动 Debug (`--dev`) 实例并用 UIAutomation 验证窗口挂载与优雅退出 |
 
 其他诊断启动参数（见 [Program.cs](src/Jietu/Program.cs)）：`--self-test`（内置自检）、`--capture-test`（主屏抓屏检测）、`--ui-preview <dir>`（渲染遮罩预览图）、`--dev`（开发热重载通道，仅 Debug 启用）、`--native-messaging`（浏览器原生消息宿主模式）。
@@ -171,7 +170,7 @@ jietu/
 ## 💾 本地数据与隐私
 
 - **数据目录**：`%LOCALAPPDATA%\SnapFlow`（存放 `settings.json`、`history.db`、`vault.spv`、`hello.blob`、`images/`、`thumbs/`、`temp/`、`webview/`、`markdown-draft/`、`markdown-backup/` 与 `log.txt`）。
-- **加密保护**：AI API Key 使用当前 Windows 账户的 DPAPI 加密保存；本地密码库采用 Argon2id 密钥派生与 AES-256-GCM 整库加密，所有密码数据仅保存在本机。
+- **加密保护**：本地密码库采用 Argon2id 密钥派生与 AES-256-GCM 整库加密，所有密码数据仅保存在本机。
 
 ---
 

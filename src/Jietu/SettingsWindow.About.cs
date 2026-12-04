@@ -117,7 +117,7 @@ public sealed partial class SettingsWindow
         {
             await AppDiagnostics.ExportBundleAsync(file.Path, _host.Settings);
             await ShowSettingsInfoAsync("诊断包已导出",
-                $"已保存至：\n{file.Path}\n\nAI API 密钥已自动脱敏，可放心用于问题排查。");
+                $"已保存至：\n{file.Path}\n\n设置敏感字段已脱敏，且不包含密码库主密码或条目凭据，可放心用于问题排查。");
         }
         catch (Exception ex)
         {

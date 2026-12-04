@@ -44,7 +44,7 @@ public sealed partial class PasswordWindow
         ClearEditor();
         EntryList.ItemsSource = null;
 
-        var exists = _vault.Exists;
+        var exists = _vault.Exists && _vault.State != VaultState.Missing;
         var hasHello = exists && _vault.HasHelloBlob;
         UnlockTitle.Text = exists ? "输入主密码解锁" : "创建密码库";
         // 页头只留一句定位句：卡片里不再重复一遍「主密码无法找回」，避免两处说同一件事。

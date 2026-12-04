@@ -118,14 +118,46 @@ public sealed partial class PasswordWindow
         return uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}";
     }
 
+    // 列表头像复用 7 对固定 SolidColorBrush（按标题 FNV-1a 确定性哈希取色，跨重启一致且避免 RefreshList 逐行新建画刷）。
+    private static (Brush Background, Brush Foreground)[]? _avatarBrushes;
+
+    private static (Brush Background, Brush Foreground)[] GetAvatarBrushes() => _avatarBrushes ??=
+    [
+        CreateAvatarPair(0x2D, 0x6E, 0xFA), // 品牌蓝
+        CreateAvatarPair(0x73, 0x41, 0xF5), // 紫
+        CreateAvatarPair(0x00, 0xB9, 0xFF), // 天蓝
+        CreateAvatarPair(0x10, 0xB9, 0x81), // 绿
+        CreateAvatarPair(0xF5, 0x9E, 0x0B), // 琥珀
+        CreateAvatarPair(0xEC, 0x48, 0x99), // 粉
+        CreateAvatarPair(0x8B, 0x5C, 0xF6), // 蓝紫
+    ];
+
+    private static (Brush Background, Brush Foreground) CreateAvatarPair(byte r, byte g, byte b)
+        => (new SolidColorBrush(Color.FromArgb(0x2E, r, g, b)),
+            new SolidColorBrush(Color.FromArgb(0xFF, r, g, b)));
+
+    private static int StableHash(string text)
+    {
+        unchecked
+        {
+            var hash = 2166136261u;
+            foreach (var ch in text)
+            {
+                hash ^= ch;
+                hash *= 16777619u;
+            }
+
+            return (int)(hash & 0x7FFFFFFFu);
+        }
+    }
+
     private static (string Initial, Brush Background, Brush Foreground) AvatarFor(string title)
     {
-        var index = (title.GetHashCode() & 0x7FFFFFFF) % AvatarPalette.Length;
-        var color = AvatarPalette[index];
+        var palette = GetAvatarBrushes();
+        var index = StableHash(title) % palette.Length;
+        var pair = palette[index];
         var initial = char.ToUpperInvariant(title.Trim().FirstOrDefault('?'));
-        return (initial.ToString(),
-            new SolidColorBrush(Color.FromArgb(0x2E, color.R, color.G, color.B)),
-            new SolidColorBrush(color));
+        return (initial.ToString(), pair.Background, pair.Foreground);
     }
 
     private static bool Matches(VaultEntry entry, string query)

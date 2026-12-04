@@ -11,5 +11,4 @@ internal sealed record PostCaptureContext(
     Action<string> PinFileAction,
     Action<string> PinTextAction,
     Action<ClipRecord> NotifyHistoryInserted,
-    Action<string, byte[]> RememberImageCache,
-    Action<byte[], string?> OpenAiVisionAction);
+    Action<string, byte[]> RememberImageCache);

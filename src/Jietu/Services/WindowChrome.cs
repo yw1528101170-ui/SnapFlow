@@ -35,8 +35,8 @@ internal static class WindowChrome
             // 之所以不走 XAML 的 DesktopAcrylicBackdrop：2.x 里它只剩默认外观（浅色下偏实的
             // 底面亚克力），可定制的控制器 API 被移除了；DWM 直通取的是弹层亚克力，最透。
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
-            var dark = root.ActualTheme == ElementTheme.Dark ? 1 : 0;
-            _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+            ApplyDarkMode(hwnd, root.ActualTheme);
+            root.ActualThemeChanged += (_, _) => ApplyDarkMode(hwnd, root.ActualTheme);
             var backdrop = DwmsbtTransientWindow;
             if (NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaSystemBackdropType, ref backdrop, sizeof(int)) != 0)
             {
@@ -53,6 +53,19 @@ internal static class WindowChrome
         catch (Exception ex)
         {
             Log.Info("窗口背景材质不可用：" + ex.Message);
+        }
+    }
+
+    private static void ApplyDarkMode(IntPtr hwnd, ElementTheme theme)
+    {
+        try
+        {
+            var dark = theme == ElementTheme.Dark ? 1 : 0;
+            _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+        }
+        catch
+        {
+            // 忽略窗口已销毁等极少数竞态
         }
     }
 }

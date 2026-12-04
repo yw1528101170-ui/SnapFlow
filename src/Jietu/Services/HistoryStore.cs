@@ -13,8 +13,10 @@ public sealed class HistoryStore : IDisposable
     /// <summary>历史图片的落盘目录（构造时指定），入库方写文件时从这里取路径。</summary>
     public string ImageDirectory => _imageDirectory;
     private bool _fts;
-    // Dispose 后后台 FTS 校验任务不得再触碰连接：进 _gate 后先看这个标记。
+    // Dispose 后或重建失败进入不可用态时，所有持 _gate 操作统一安全空返回，避免抛出 ObjectDisposedException / InvalidOperationException。
     private volatile bool _disposed;
+    private bool _unavailable;
+    private bool IsUnavailable => _disposed || _unavailable || _connection.State != System.Data.ConnectionState.Open;
     // 本次构造刚从损坏中重建过：会话内先别做孤儿清理，避免把用户原来的截图当孤儿删掉。
     private bool _recoveredFromCorruption;
     // FTS5 integrity-check 在当前 SQLite 版本不可用时只记一次日志，避免每次启动刷屏。
@@ -103,6 +105,7 @@ public sealed class HistoryStore : IDisposable
                     Log.Info("历史库降级打开失败：" + degraded.Message);
                 }
 
+                _unavailable = true;
                 return;
             }
 
@@ -131,6 +134,7 @@ public sealed class HistoryStore : IDisposable
                 }
 
                 _connection = CreateConnection(databasePath);
+                _unavailable = true;
             }
         }
     }
@@ -144,6 +148,11 @@ public sealed class HistoryStore : IDisposable
 
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return false;
+            }
+
             return FindHashUnlocked(contentHash) != null;
         }
     }
@@ -157,6 +166,11 @@ public sealed class HistoryStore : IDisposable
 
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return null;
+            }
+
             var createdMs = (created ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds();
             var existing = FindHashUnlocked(contentHash);
             if (existing != null)
@@ -209,6 +223,11 @@ public sealed class HistoryStore : IDisposable
     {
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return null;
+            }
+
             using var command = _connection.CreateCommand();
             command.CommandText = "SELECT text FROM items WHERE id = $id;";
             command.Parameters.AddWithValue("$id", id);
@@ -225,6 +244,11 @@ public sealed class HistoryStore : IDisposable
         var result = new List<(string, string)>(limit);
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return result;
+            }
+
             using var command = _connection.CreateCommand();
             command.CommandText = """
                 SELECT id, image_path, text
@@ -277,6 +301,11 @@ public sealed class HistoryStore : IDisposable
     {
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return [];
+            }
+
             using var command = _connection.CreateCommand();
             if (string.IsNullOrWhiteSpace(search))
             {
@@ -319,6 +348,11 @@ public sealed class HistoryStore : IDisposable
         filter = filter is "text" or "image" or "shot" or "pinned" ? filter : "all";
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return [];
+            }
+
             using var command = _connection.CreateCommand();
             var sql = """
                 SELECT id, kind, substr(text, 1, $preview), image_path, content_hash, created_utc, source, pinned
@@ -375,6 +409,11 @@ public sealed class HistoryStore : IDisposable
     {
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return (null, null);
+            }
+
             using var command = _connection.CreateCommand();
             command.CommandText = "SELECT html, rtf FROM items WHERE id = $id;";
             command.Parameters.AddWithValue("$id", id);
@@ -397,6 +436,11 @@ public sealed class HistoryStore : IDisposable
 
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return null;
+            }
+
             var id = FindHashUnlocked(contentHash);
             return id == null ? null : ImagePathOf(id);
         }
@@ -411,6 +455,11 @@ public sealed class HistoryStore : IDisposable
 
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return;
+            }
+
             using var command = _connection.CreateCommand();
             // 默认只补空记录，避免后台识别覆盖用户已经拿到的文字；
             // 用户主动“重新识别”时传 overwrite 才会覆盖旧结果。
@@ -431,6 +480,11 @@ public sealed class HistoryStore : IDisposable
     {
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return;
+            }
+
             var path = ImagePathOf(id);
             using var command = _connection.CreateCommand();
             command.CommandText = "DELETE FROM items WHERE id = $id;";
@@ -444,6 +498,11 @@ public sealed class HistoryStore : IDisposable
     {
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return;
+            }
+
             using var command = _connection.CreateCommand();
             command.CommandText = "UPDATE items SET pinned = $pinned WHERE id = $id;";
             command.Parameters.AddWithValue("$pinned", pinned ? 1 : 0);
@@ -457,6 +516,11 @@ public sealed class HistoryStore : IDisposable
         List<string> paths;
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return;
+            }
+
             paths = ImagePaths("pinned = 0");
             Execute("DELETE FROM items WHERE pinned = 0;");
         }
@@ -475,6 +539,11 @@ public sealed class HistoryStore : IDisposable
         int deleted;
         lock (_gate)
         {
+            if (IsUnavailable)
+            {
+                return 0;
+            }
+
             paths = ImagePaths("created_utc < $cutoff AND pinned = 0", ("$cutoff", cutoff));
             using var command = _connection.CreateCommand();
             command.CommandText = "DELETE FROM items WHERE created_utc < $cutoff AND pinned = 0;";

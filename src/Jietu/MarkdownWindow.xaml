@@ -9,9 +9,10 @@
          编辑器本体是 WebView2，工具栏（加粗/列表/表格等）由 Vditor 自己画在里面，
          C# 这边只留"打开/保存"两个真需要宿主做的事。 -->
     <Grid x:Name="Root" Background="Transparent"
+          KeyboardAcceleratorPlacementMode="Hidden"
           AllowDrop="True" DragOver="OnWindowDragOver" Drop="OnWindowDrop">
         <Grid.RowDefinitions>
-            <RowDefinition Height="46"/>
+            <RowDefinition Height="48"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="30"/>
         </Grid.RowDefinitions>
@@ -23,11 +24,12 @@
             <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnOpenShortcut"/>
             <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSaveShortcut"/>
             <KeyboardAccelerator Key="S" Modifiers="Control,Shift" Invoked="OnSaveAsShortcut"/>
+            <KeyboardAccelerator Key="E" Modifiers="Control" Invoked="OnEditShortcut"/>
             <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFindShortcut"/>
             <KeyboardAccelerator Key="H" Modifiers="Control" Invoked="OnReplaceShortcut"/>
         </Grid.KeyboardAccelerators>
 
-        <Grid x:Name="TitleBar" Grid.Row="0" Padding="14,0,150,0" ColumnSpacing="8">
+        <Grid x:Name="TitleBar" Grid.Row="0" Padding="14,0,140,0" ColumnSpacing="6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
@@ -63,62 +65,76 @@
                            TextTrimming="CharacterEllipsis"/>
             </Grid>
 
-            <!-- 大纲 / 专注：Typora 式的工作模式，放在窗口 chrome 上而不是编辑器工具栏里。
-                 原因：Vditor 的自定义工具栏项会撞上它自己的点击派发（真机报 "click is not a function"）。 -->
-            <ToggleButton x:Name="OutlineToggle" Grid.Column="3" Width="30" Height="30" Padding="0"
-                          CornerRadius="6" BorderThickness="0" Background="Transparent"
+            <Button x:Name="FindButton" Grid.Column="3" Width="30" Height="30" Padding="0"
+                    CornerRadius="{StaticResource RadiusChip}" BorderThickness="0" Background="Transparent"
+                    Visibility="Collapsed" Click="OnFindClick"
+                    ToolTipService.ToolTip="查找文档内容（Ctrl+F）">
+                <FontIcon Glyph="&#xE721;" FontSize="12.5"/>
+            </Button>
+
+            <Button x:Name="PrefsButton" Grid.Column="4" Width="30" Height="30" Padding="0"
+                    CornerRadius="{StaticResource RadiusChip}" BorderThickness="0" Background="Transparent"
+                    Visibility="Collapsed"
+                    ToolTipService.ToolTip="阅读排版设置">
+                <Button.Flyout>
+                    <MenuFlyout x:Name="PrefsFlyout" Opening="OnPrefsFlyoutOpening">
+                        <MenuFlyoutItem x:Name="FontSmallItem" Text="字号：紧凑 (14px)" Click="OnFontSizePickClick" Tag="14"/>
+                        <MenuFlyoutItem x:Name="FontDefaultItem" Text="字号：标准 (16px)" Click="OnFontSizePickClick" Tag="16"/>
+                        <MenuFlyoutItem x:Name="FontLargeItem" Text="字号：舒适 (18px)" Click="OnFontSizePickClick" Tag="18"/>
+                        <MenuFlyoutItem x:Name="FontXLargeItem" Text="字号：大字 (20px)" Click="OnFontSizePickClick" Tag="20"/>
+                        <MenuFlyoutSeparator/>
+                        <MenuFlyoutItem x:Name="MeasureStandardItem" Text="版宽：标准阅读 (820px)" Click="OnMeasurePickClick" Tag="standard"/>
+                        <MenuFlyoutItem x:Name="MeasureWideItem" Text="版宽：宽屏视野 (1080px)" Click="OnMeasurePickClick" Tag="wide"/>
+                    </MenuFlyout>
+                </Button.Flyout>
+                <FontIcon Glyph="&#xE8D2;" FontSize="12.5"/>
+            </Button>
+
+            <!-- 显式阅读/编辑切换：查看为主，按需进入编辑 -->
+            <ToggleButton x:Name="ModeToggle" Grid.Column="5" Height="30" Padding="10,0" FontSize="12"
+                          CornerRadius="{StaticResource RadiusChip}" BorderThickness="0" Background="Transparent"
+                          Visibility="Collapsed"
+                          Checked="OnModeToggleChanged" Unchecked="OnModeToggleChanged"
+                          ToolTipService.ToolTip="切换阅读 / 编辑模式（Ctrl+E，编辑中按 Esc 退回阅读）">
+                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE70F;" FontSize="11.5"/>
+                    <TextBlock x:Name="ModeLabel" Text="编辑" VerticalAlignment="Center"/>
+                </StackPanel>
+            </ToggleButton>
+
+            <!-- 大纲 / 专注：大纲在阅读和编辑态均可展开，专注模式仅编辑态显示 -->
+            <ToggleButton x:Name="OutlineToggle" Grid.Column="6" Width="30" Height="30" Padding="0"
+                          CornerRadius="{StaticResource RadiusChip}" BorderThickness="0" Background="Transparent"
                           Visibility="Collapsed"
                           Checked="OnOutlineChanged" Unchecked="OnOutlineChanged"
                           ToolTipService.ToolTip="大纲（F9）">
-                <TextBlock Text="☰" FontSize="13" VerticalAlignment="Center"/>
+                <FontIcon Glyph="&#xE8FD;" FontSize="12.5"/>
             </ToggleButton>
-            <ToggleButton x:Name="FocusToggle" Grid.Column="4" Width="30" Height="30" Padding="0"
-                          CornerRadius="6" BorderThickness="0" Background="Transparent"
+            <ToggleButton x:Name="FocusToggle" Grid.Column="7" Width="30" Height="30" Padding="0"
+                          CornerRadius="{StaticResource RadiusChip}" BorderThickness="0" Background="Transparent"
                           Visibility="Collapsed"
                           Checked="OnFocusChanged" Unchecked="OnFocusChanged"
                           ToolTipService.ToolTip="专注模式（F8）">
-                <TextBlock Text="◎" FontSize="13" VerticalAlignment="Center"/>
+                <FontIcon Glyph="&#xE740;" FontSize="12.5"/>
             </ToggleButton>
 
-            <Button x:Name="NewButton" Grid.Column="5" Height="30" Padding="10,0" FontSize="12"
-                    CornerRadius="6" Click="OnNewClick"
-                    ToolTipService.ToolTip="新建笔记（Ctrl+N）">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE710;" FontSize="12"/>
-                    <TextBlock Text="新建" VerticalAlignment="Center"/>
-                </StackPanel>
-            </Button>
-            <Button x:Name="RecentButton" Grid.Column="6" Height="30" Padding="8,0" FontSize="12"
-                    CornerRadius="6" ToolTipService.ToolTip="最近打开的笔记">
+            <Button x:Name="FileButton" Grid.Column="8" Height="30" Padding="10,0" FontSize="12"
+                    CornerRadius="{StaticResource RadiusChip}" ToolTipService.ToolTip="新建、打开与导出笔记">
                 <Button.Flyout>
-                    <MenuFlyout x:Name="RecentFlyout" Opening="OnRecentFlyoutOpening"/>
-                </Button.Flyout>
-                <StackPanel Orientation="Horizontal" Spacing="5">
-                    <FontIcon Glyph="&#xE81C;" FontSize="12"/>
-                    <TextBlock Text="最近" VerticalAlignment="Center"/>
-                </StackPanel>
-            </Button>
-            <Button x:Name="OpenButton" Grid.Column="7" Height="30" Padding="10,0" FontSize="12"
-                    CornerRadius="6" Click="OnOpenClick"
-                    ToolTipService.ToolTip="打开 Markdown 文件（Ctrl+O）">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE8E5;" FontSize="12"/>
-                    <TextBlock Text="打开" VerticalAlignment="Center"/>
-                </StackPanel>
-            </Button>
-            <Button x:Name="SaveButton" Grid.Column="8" Height="30" Padding="10,0" FontSize="12"
-                    CornerRadius="6" Click="OnSaveClick"
-                    ToolTipService.ToolTip="保存（Ctrl+S）">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE74E;" FontSize="12"/>
-                    <TextBlock Text="保存" VerticalAlignment="Center"/>
-                </StackPanel>
-            </Button>
-            <Button x:Name="MoreButton" Grid.Column="9" Width="30" Height="30" Padding="0"
-                    CornerRadius="6" BorderThickness="0" Background="Transparent"
-                    ToolTipService.ToolTip="导出与文件操作">
-                <Button.Flyout>
-                    <MenuFlyout x:Name="MoreFlyout" Opening="OnMoreFlyoutOpening">
+                    <MenuFlyout x:Name="FileFlyout" Opening="OnFileFlyoutOpening">
+                        <MenuFlyoutItem Text="新建笔记 (Ctrl+N)" Click="OnNewClick">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;"/></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="打开文件… (Ctrl+O)" Click="OnOpenClick">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E5;"/></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutSubItem x:Name="RecentSubMenu" Text="最近打开">
+                            <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE81C;"/></MenuFlyoutSubItem.Icon>
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutSeparator/>
+                        <MenuFlyoutItem Text="另存为… (Ctrl+Shift+S)" Click="OnSaveAsClick">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE792;"/></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
                         <MenuFlyoutItem x:Name="ExportPdfItem" Text="导出为 PDF…" Click="OnExportPdfClick">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA90;"/></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
@@ -126,15 +142,25 @@
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;"/></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator/>
-                        <MenuFlyoutItem Text="另存为… (Ctrl+Shift+S)" Click="OnSaveAsClick">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE792;"/></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
                         <MenuFlyoutItem x:Name="OpenFolderItem" Text="打开所在文件夹" Click="OnOpenFolderClick">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;"/></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                     </MenuFlyout>
                 </Button.Flyout>
-                <FontIcon Glyph="&#xE712;" FontSize="13"/>
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <FontIcon Glyph="&#xE8E5;" FontSize="12"/>
+                    <TextBlock Text="文件" VerticalAlignment="Center"/>
+                    <FontIcon Glyph="&#xE70D;" FontSize="9" Opacity="0.6"/>
+                </StackPanel>
+            </Button>
+
+            <Button x:Name="SaveButton" Grid.Column="9" Height="30" Padding="10,0" FontSize="12"
+                    CornerRadius="{StaticResource RadiusChip}" Click="OnSaveClick"
+                    ToolTipService.ToolTip="保存（Ctrl+S）">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE74E;" FontSize="12"/>
+                    <TextBlock Text="保存" VerticalAlignment="Center"/>
+                </StackPanel>
             </Button>
         </Grid>
 

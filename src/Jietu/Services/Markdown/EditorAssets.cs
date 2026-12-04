@@ -43,6 +43,18 @@ internal static class EditorAssets
     private static readonly string[] RequiredFiles =
     [
         "vditor-host/index.html",
+        "vditor-host/styles/tokens.css",
+        "vditor-host/styles/typography.css",
+        "vditor-host/styles/chrome.css",
+        "vditor-host/styles/print.css",
+        "vditor-host/js/bridge.js",
+        "vditor-host/js/frontmatter.js",
+        "vditor-host/js/reader.js",
+        "vditor-host/js/editor.js",
+        "vditor-host/js/outline.js",
+        "vditor-host/js/search.js",
+        "vditor-host/js/lightbox.js",
+        "vditor-host/js/main.js",
         "vditor/dist/index.min.js",
         "vditor/dist/index.css",
         "vditor/dist/method.min.js",

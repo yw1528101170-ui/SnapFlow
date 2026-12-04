@@ -57,8 +57,11 @@ internal static class LongShot
             }
 
             ScrollDown();
-            // 等待页面平滑滚动与渲染稳定
-            Thread.Sleep(200);
+            // 等待页面平滑滚动与渲染稳定；可被取消立即中断等待
+            if (cancellationToken.WaitHandle.WaitOne(200))
+            {
+                break;
+            }
 
             var next = CaptureService.CopyRect(x, y, width, height);
             if (next == null || NearlySame(previous, next))
@@ -87,7 +90,8 @@ internal static class LongShot
             return null;
         }
 
-        return new Result(Join(frames, skips, width, height, total), width, total);
+        var joined = Join(frames, skips, width, height, total, out var finalHeight);
+        return new Result(joined, width, finalHeight);
     }
 
     private static void ScrollDown()
@@ -181,14 +185,15 @@ internal static class LongShot
         var score = 0;
         var span = Math.Max(1, height - fresh);
 
-        // 选取 20 组采样行，避开最顶部可能固定的导航栏（从 span * 15% 处开始）
+        // 选取至多 20 组不重复采样行，避开最顶部可能固定的导航栏（从 span * 15% 处开始）
         var startRow = Math.Max(2, span * 15 / 100);
         var endRow = Math.Min(span - 2, span * 95 / 100);
         var validSpan = Math.Max(1, endRow - startRow);
+        var rowCount = Math.Min(20, validSpan);
 
-        for (var r = 0; r < 20; r++)
+        for (var r = 0; r < rowCount; r++)
         {
-            var y = startRow + (r * validSpan / 20);
+            var y = startRow + (r * validSpan / rowCount);
             var prevY = y + fresh;
             if (prevY >= height)
             {
@@ -212,13 +217,17 @@ internal static class LongShot
     }
 
     public static byte[] Join(List<byte[]> frames, List<int> skips, int width, int height, int total)
+        => Join(frames, skips, width, height, total, out _);
+
+    public static byte[] Join(List<byte[]> frames, List<int> skips, int width, int height, int total, out int finalHeight)
     {
         var bufferSize = (long)width * total * 4;
         if (bufferSize <= 0 || bufferSize > 256 * 1024 * 1024)
         {
-            total = (int)(256 * 1024 * 1024 / (width * 4));
+            total = (int)(256L * 1024 * 1024 / (width * 4));
         }
 
+        finalHeight = total;
         var pixels = new byte[width * total * 4];
         var currentY = 0;
 

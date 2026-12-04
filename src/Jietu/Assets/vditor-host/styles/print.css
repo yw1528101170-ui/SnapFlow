@@ -1,0 +1,49 @@
+/* ═══════════════════════════════════════════════════════════════
+   打印 / 导出 PDF
+   ═══════════════════════════════════════════════════════════════ */
+@media print {
+  #sfOutline,
+  #sfBanner,
+  #sfFind,
+  #sfTip,
+  #emptyHint,
+  #sfProgress,
+  #sfDone,
+  #sfBoot,
+  #sfLightbox,
+  #sfEditorHost,
+  .sf-code-bar,
+  .vditor-copy {
+    display: none !important;
+  }
+
+  html,
+  body,
+  #sfShell,
+  #sfBody,
+  #sfWorkspace,
+  #sfReaderScroll {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #1b1f26 !important;
+  }
+
+  .sf-paper {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  .sf-code-block,
+  .vditor-reset pre,
+  .vditor-reset table,
+  .vditor-reset blockquote {
+    break-inside: avoid;
+  }
+
+  .vditor-reset h1,
+  .vditor-reset h2,
+  .vditor-reset h3 {
+    break-after: avoid;
+  }
+}

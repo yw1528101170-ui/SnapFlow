@@ -1,14 +1,9 @@
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Jietu;
 
 public static class SettingsService
 {
-    /// <summary>JSON 里 AI Key 的密文前缀；没有这个前缀的值按旧版明文处理。</summary>
-    private const string DpapiPrefix = "dpapi:";
-
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
@@ -59,7 +54,6 @@ public static class SettingsService
             }
 
             Normalize(settings);
-            settings.AiApiKey = DecryptApiKey(settings.AiApiKey);
             return settings;
         }
         catch (Exception ex)
@@ -77,11 +71,10 @@ public static class SettingsService
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var json = SerializeForStorage(settings);
+            var json = JsonSerializer.Serialize(settings, Options);
             var temporary = path + ".tmp";
             // WriteThrough + FlushToDisk：写完只进 OS 缓存时，断电可能让重命名元数据
-            // 先于文件数据落盘，settings.json 变成 0 字节/半截——全部设置（含 DPAPI
-            // 密文只能重填的 AI Key）都会重置。设置写入低频，fsync 的开销可以接受。
+            // 先于文件数据落盘，settings.json 变成 0 字节/半截。设置写入低频，fsync 的开销可以接受。
             using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             using (var writer = new StreamWriter(stream))
             {
@@ -189,25 +182,19 @@ public static class SettingsService
         settings.SaveFolder ??= "";
         settings.LastMarkdownPath ??= "";
         settings.RecentMarkdown = NormalizeRecentPaths(settings.RecentMarkdown, 10);
+        settings.MarkdownFontSize = Math.Clamp(settings.MarkdownFontSize == 0 ? 16 : settings.MarkdownFontSize, 12, 24);
+        settings.MarkdownMeasure = string.Equals(settings.MarkdownMeasure?.Trim(), "wide", StringComparison.OrdinalIgnoreCase)
+            ? "wide"
+            : "standard";
+        settings.MarkdownWindowWidth = settings.MarkdownWindowWidth <= 0
+            ? defaults.MarkdownWindowWidth
+            : Math.Clamp(settings.MarkdownWindowWidth, 560, 3840);
+        settings.MarkdownWindowHeight = settings.MarkdownWindowHeight <= 0
+            ? defaults.MarkdownWindowHeight
+            : Math.Clamp(settings.MarkdownWindowHeight, 420, 2160);
         settings.IgnoredProcesses = ProcessNames.Normalize(settings.IgnoredProcesses);
         settings.OsdDisplay = NormalizeOsdDisplay(settings.OsdDisplay);
         settings.MultiMonitorCaptureMode = NormalizeCaptureMode(settings.MultiMonitorCaptureMode);
-        if (string.IsNullOrWhiteSpace(settings.AiApiUrl))
-        {
-            settings.AiApiUrl = defaults.AiApiUrl;
-        }
-
-        if (string.IsNullOrWhiteSpace(settings.AiModel))
-        {
-            settings.AiModel = defaults.AiModel;
-        }
-
-        if (string.IsNullOrWhiteSpace(settings.AiPrompt))
-        {
-            settings.AiPrompt = defaults.AiPrompt;
-        }
-
-        settings.AiApiKey ??= "";
         settings.RetentionDays = Math.Clamp(settings.RetentionDays, 1, 3650);
     }
 
@@ -250,73 +237,5 @@ public static class SettingsService
         }
 
         return string.Equals(text, "ActiveMonitor", StringComparison.OrdinalIgnoreCase) ? "ActiveMonitor" : "Auto";
-    }
-
-    /// <summary>
-    /// 落盘前把内存里的明文 AI Key 换成 DPAPI 密文。
-    /// 不能直接改传入的 settings：AppHost 还要拿着它继续用明文调 AI 接口。
-    /// </summary>
-    private static string SerializeForStorage(AppSettings settings)
-    {
-        if (JsonSerializer.SerializeToNode(settings, Options) is not JsonObject node)
-        {
-            return JsonSerializer.Serialize(settings, Options);
-        }
-
-        var key = Options.PropertyNamingPolicy?.ConvertName(nameof(AppSettings.AiApiKey)) ?? nameof(AppSettings.AiApiKey);
-        node[key] = EncryptApiKey(settings.AiApiKey);
-        return node.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-    }
-
-    private static string EncryptApiKey(string plain)
-    {
-        if (string.IsNullOrEmpty(plain))
-        {
-            return "";
-        }
-
-        var cipher = NativeMethods.DpapiProtect(Encoding.UTF8.GetBytes(plain));
-        if (cipher == null)
-        {
-            // 加密失败绝不落盘明文：返回空串按「未填写」处理，让用户重新保存。
-            // 解密端对空串与旧明文值都兼容（见 DecryptApiKey），不会崩。
-            Log.Error("AI API Key 加密失败，本次保存不写入密钥，请在设置页重新保存。");
-            return "";
-        }
-
-        return DpapiPrefix + Convert.ToBase64String(cipher);
-    }
-
-    private static string DecryptApiKey(string stored)
-    {
-        if (string.IsNullOrEmpty(stored))
-        {
-            return "";
-        }
-
-        if (!stored.StartsWith(DpapiPrefix, StringComparison.Ordinal))
-        {
-            // 旧版明文：直接接受，下次保存时自动升级成密文。
-            return stored;
-        }
-
-        try
-        {
-            var cipher = Convert.FromBase64String(stored[DpapiPrefix.Length..]);
-            var plain = NativeMethods.DpapiUnprotect(cipher);
-            if (plain == null)
-            {
-                // 换 Windows 账户 / 换机器 / 密文损坏时无法解密，按「未填写」处理并让用户重填。
-                Log.Info("AI API Key 解密失败，已按未填写处理。");
-                return "";
-            }
-
-            return Encoding.UTF8.GetString(plain);
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex);
-            return "";
-        }
     }
 }

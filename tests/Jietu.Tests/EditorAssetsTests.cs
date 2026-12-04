@@ -3,17 +3,21 @@ using System.Text.RegularExpressions;
 namespace Jietu.Tests;
 
 /// <summary>
-/// 离线资源的守门测试。这一层最容易出的不是逻辑 bug，而是"资源漏拷"：
-/// 开发机上一切正常（dist 目录还在），打包出来的便携包里少了某个文件，
-/// 用户那边就变成"编辑器能打开、样式全丢"——而且这种问题在日志里几乎看不出来。
-/// 所以这里把三件事钉死：
-/// ① 必需文件清单必须全部落地；
-/// ② 宿主页不许出现任何公网地址（断网即白板）；
-/// ③ 宿主页引用了的本地资源，磁盘上必须真的存在。
+/// 离线资源的守门测试。这一层最容易出的不是逻辑 bug，而是"资源漏拷"与"误引入公网脚本"：
+/// 打包出来的便携包里少了某个文件，用户那边就变成白屏或样式丢失；
+/// 因此对 vditor-host 下的全部 HTML/CSS/JS 模块做完整性与离线化校验。
 /// </summary>
 public sealed class EditorAssetsTests
 {
+    private static string HostDir => Path.Combine(EditorAssets.WebRoot, EditorAssets.HostFolder);
+
     private static string ReadHostHtml() => File.ReadAllText(EditorAssets.HostFile);
+
+    private static IEnumerable<string> EnumerateHostFiles()
+        => Directory.EnumerateFiles(HostDir, "*.*", SearchOption.AllDirectories)
+            .Where(p => p.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+                     || p.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+                     || p.EndsWith(".css", StringComparison.OrdinalIgnoreCase));
 
     [Fact]
     public void RequiredAssets_AreAllPresent()
@@ -26,46 +30,61 @@ public sealed class EditorAssetsTests
     }
 
     [Fact]
-    public void HostHtml_OnlyReferencesLocalAssets()
+    public void HostFiles_OnlyReferenceLocalAssets()
     {
-        var html = ReadHostHtml();
+        foreach (var file in EnumerateHostFiles())
+        {
+            var content = File.ReadAllText(file);
+            Assert.DoesNotContain("unpkg.com", content, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("jsdelivr", content, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("http://", content, StringComparison.OrdinalIgnoreCase);
+        }
 
-        Assert.DoesNotContain("unpkg.com", html, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("jsdelivr", html, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("http://", html, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("https://snapflow.local/vditor/dist/index.min.js", html);
+        var html = ReadHostHtml();
+        Assert.Contains("https://snapflow.local/vditor/dist/method.min.js", html);
         Assert.Contains("https://snapflow.local/vditor/dist/index.css", html);
-        Assert.Contains("cdn: CDN", html, StringComparison.Ordinal);
+        Assert.Contains("./js/main.js", html);
+
+        var editorJs = File.ReadAllText(Path.Combine(HostDir, "js", "editor.js"));
+        Assert.Contains("/dist/index.min.js", editorJs);
+        Assert.Contains("cdn: CDN", editorJs, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void HostHtml_EveryReferencedFileExistsOnDisk()
+    public void HostFiles_EveryReferencedFileExistsOnDisk()
     {
-        var referenced = EditorAssets.ReferencedDistPaths(ReadHostHtml());
+        var allReferenced = new List<string>();
+        foreach (var file in EnumerateHostFiles())
+        {
+            var content = File.ReadAllText(file);
+            allReferenced.AddRange(EditorAssets.ReferencedDistPaths(content));
+        }
 
-        Assert.NotEmpty(referenced);
-        foreach (var relative in referenced)
+        Assert.NotEmpty(allReferenced);
+        foreach (var relative in allReferenced.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var diskPath = Path.Combine(EditorAssets.DistRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            Assert.True(File.Exists(diskPath), "宿主页引用了不存在的文件：" + relative);
+            Assert.True(File.Exists(diskPath), "宿主页模块引用了不存在的文件：" + relative);
         }
     }
 
     [Fact]
-    public void HostHtml_DefaultsToLightAndIr()
+    public void HostFiles_DefaultsToLightAndReaderFirst()
     {
         var html = ReadHostHtml();
+        var editorJs = File.ReadAllText(Path.Combine(HostDir, "js", "editor.js"));
+        var mainJs = File.ReadAllText(Path.Combine(HostDir, "js", "main.js"));
 
-        Assert.Contains("var THEME = \"light\";", html);
-        Assert.Contains("var MODE = \"ir\";", html);
+        Assert.Contains("data-theme=\"light\"", html);
+        Assert.Contains("readingMode: true", mainJs);
+        Assert.Contains("mode: \"ir\"", editorJs);
         // 缓存必须关掉：Vditor 自己的 localStorage 缓存会和宿主的保存/草稿互相覆盖。
-        Assert.Contains("cache: { enable: false }", html);
+        Assert.Contains("cache: { enable: false }", editorJs);
     }
 
     [Fact]
     public void HostHtml_HasBalancedTags()
     {
-        // 宿主页是手写 HTML，少一个 </script> 会让整页静默失效（浏览器只报一句语法错）。
         var html = ReadHostHtml();
         var opens = Regex.Matches(html, "<script", RegexOptions.IgnoreCase).Count;
         var closes = Regex.Matches(html, "</script>", RegexOptions.IgnoreCase).Count;

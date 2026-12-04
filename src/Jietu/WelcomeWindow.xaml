@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Jietu.WelcomeWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="欢迎使用 SnapFlow">
+    <Grid x:Name="Root" Background="Transparent" KeyDown="OnKeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.RowSpan="2" IsHitTestVisible="False" Background="{ThemeResource GlassVeilBrush}"/>
+        <Border Grid.RowSpan="2" IsHitTestVisible="False" Height="76" VerticalAlignment="Top"
+                Background="{ThemeResource GlassTopSheenBrush}"/>
+        <Border Grid.RowSpan="2" IsHitTestVisible="False"
+                BorderBrush="{ThemeResource HistEdgeStrokeBrush}" BorderThickness="1"/>
+
+        <Grid x:Name="TitleBar" Grid.Row="0" Background="Transparent" Padding="16,0,140,0">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Border Width="20" Height="20" CornerRadius="5" VerticalAlignment="Center">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#5B9BFF" Offset="0"/>
+                            <GradientStop Color="#7341F5" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <FontIcon Glyph="&#xE7EE;" FontSize="10" Foreground="White"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="SnapFlow (瞬流)" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+
+        <StackPanel Grid.Row="1" Padding="24,6,24,22" Spacing="16" VerticalAlignment="Center">
+            <StackPanel Spacing="4">
+                <TextBlock Text="已就绪，随时开始" FontSize="20" FontWeight="Bold" CharacterSpacing="-12"/>
+                <TextBlock Text="软件会在桌面右下角托盘常驻，点击托盘图标或使用快捷键即可呼出："
+                           FontSize="12" TextWrapping="Wrap" LineHeight="18"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+
+            <Border Style="{StaticResource AppCardStyle}" Padding="0">
+                <StackPanel>
+                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusButton}" Background="#1F2D6EFA">
+                            <FontIcon Glyph="&#xE7EE;" FontSize="12" Foreground="{ThemeResource SnapFlowAccentBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="截图标注 &amp; 桌面贴图" FontSize="13" FontWeight="SemiBold"/>
+                            <TextBlock Text="框选窗口、加标注、钉在桌面最前或识别文字" FontSize="11.5"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+                        <Border Grid.Column="2" Style="{StaticResource HotkeyKeycapStyle}">
+                            <TextBlock x:Name="RegionKeyText" Text="Alt + A" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                    </Grid>
+                    <Rectangle Height="1" Margin="54,0,14,0" Fill="{ThemeResource SetCardStrokeBrush}"/>
+                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusButton}" Background="#1FF59E0B">
+                            <FontIcon Glyph="&#xE8C8;" FontSize="12" Foreground="{ThemeResource SnapFlowWarningBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="剪贴板历史" FontSize="13" FontWeight="SemiBold"/>
+                            <TextBlock Text="自动保存复制过的文字与图片，随时搜索粘贴" FontSize="11.5"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+                        <Border Grid.Column="2" Style="{StaticResource HotkeyKeycapStyle}">
+                            <TextBlock x:Name="HistoryKeyText" Text="Alt + V" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                    </Grid>
+                    <Rectangle Height="1" Margin="54,0,14,0" Fill="{ThemeResource SetCardStrokeBrush}"/>
+                    <Grid Padding="14,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusButton}" Background="#1F8B5CF6">
+                            <FontIcon Glyph="&#xE72E;" FontSize="12" Foreground="{ThemeResource SnapFlowVioletBrush}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="密码库 &amp; Markdown 笔记" FontSize="13" FontWeight="SemiBold"/>
+                            <TextBlock Text="本机加密存密码 / 轻量记笔记" FontSize="11.5"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+                        <Border Grid.Column="2" Style="{StaticResource HotkeyKeycapStyle}">
+                            <TextBlock x:Name="ExtraKeysText" Text="Alt + P / M" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource AppCardStyle}" Padding="14,10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                        <TextBlock Text="开机自动启动" FontSize="13" FontWeight="SemiBold"/>
+                        <TextBlock Text="登录 Windows 后自动在托盘待命" FontSize="11.5"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <ToggleSwitch x:Name="StartupSwitch" Grid.Column="1" MinWidth="0"
+                                  OnContent="" OffContent="" Toggled="OnStartupToggled"/>
+                </Grid>
+            </Border>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                <Button Content="知道了，去后台待命" HorizontalAlignment="Stretch" Height="36"
+                        CornerRadius="{StaticResource RadiusField}" FontSize="12.5" Click="OnDoneClick"/>
+                <Button Grid.Column="1" Content="试一下截图" HorizontalAlignment="Stretch" Height="36"
+                        Style="{ThemeResource AccentButtonStyle}" CornerRadius="{StaticResource RadiusField}"
+                        FontSize="12.5" Click="OnTryCaptureClick"/>
+            </Grid>
+        </StackPanel>
+    </Grid>
+</Window>

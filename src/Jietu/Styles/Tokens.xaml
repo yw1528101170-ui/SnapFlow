@@ -94,23 +94,6 @@
                     <SolidColorBrush x:Key="HotkeyKeycapFillBrush" Color="#2EDCE6F2"/>
                     <SolidColorBrush x:Key="HotkeyKeycapStrokeBrush" Color="#4DDCE6F2"/>
 
-                    <!-- AI 视觉工作台：玻璃卡片 / 胶囊输入 / 加载骨架（深色） -->
-                    <SolidColorBrush x:Key="AiCardFillBrush" Color="#17DCE6F2"/>
-                    <SolidColorBrush x:Key="AiCardStrokeBrush" Color="#26DCE6F2"/>
-                    <SolidColorBrush x:Key="AiCardHoverStrokeBrush" Color="#3DDCE6F2"/>
-                    <SolidColorBrush x:Key="AiInsetFillBrush" Color="#0CDCE6F2"/>
-                    <SolidColorBrush x:Key="AiChipFillBrush" Color="#12DCE6F2"/>
-                    <SolidColorBrush x:Key="AiChipStrokeBrush" Color="#1ADCE6F2"/>
-                    <SolidColorBrush x:Key="AiInputFillBrush" Color="#1ADCE6F2"/>
-                    <SolidColorBrush x:Key="AiInputStrokeBrush" Color="#26DCE6F2"/>
-                    <SolidColorBrush x:Key="AiSkeletonBrush" Color="#1FDCE6F2"/>
-                    <SolidColorBrush x:Key="AiEdgeBrush" Color="#1ADCE6F2"/>
-                    <SolidColorBrush x:Key="AiSheenBrush" Color="#0FDCE6F2"/>
-                    <SolidColorBrush x:Key="AiSegmentTrackBrush" Color="#14DCE6F2"/>
-                    <SolidColorBrush x:Key="AiGlowBrush" Color="#332D6EFA"/>
-                    <SolidColorBrush x:Key="AiWindowBaseBrush" Color="#1F000000"/>
-                    <SolidColorBrush x:Key="AiSegmentHoverBrush" Color="#1FDCE6F2"/>
-
                     <!-- 系统控件底（深色）：薄白面，和浅色同一套思路 -->
                     <SolidColorBrush x:Key="ControlFillColorDefaultBrush" Color="#1ADCE6F2"/>
                     <SolidColorBrush x:Key="ControlFillColorSecondaryBrush" Color="#14DCE6F2"/>
@@ -158,6 +141,31 @@
                     <SolidColorBrush x:Key="GlassFlyoutFillBrush" Color="#EE1B2027"/>
                     <SolidColorBrush x:Key="GlassFlyoutStrokeBrush" Color="#2EDCE6F2"/>
                     <SolidColorBrush x:Key="ComboItemSelectedFaceBrush" Color="#4A2D6EFA"/>
+
+                    <!-- 品牌强调色（深色）：按钮与开关全局统一，不再由各窗口重复覆写 -->
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#2D6EFA"/>
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#3D7BFA"/>
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#1E5FE6"/>
+                    <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#402D6EFA"/>
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#00000000"/>
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#00000000"/>
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#00000000"/>
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#00000000"/>
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#A6FFFFFF"/>
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#2D6EFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#3D7BFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#1E5FE6"/>
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#332D6EFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#2D6EFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#3D7BFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#1E5FE6"/>
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnDisabled" Color="#332D6EFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF"/>
                 </ResourceDictionary>
                 <!-- 浅色模式主题资源：冷雾玻璃。
                      和屏幕顶部那块液态玻璃 OSD 用同一套色：卡面 #F5FBFDFF→#D8DFE9F5、
@@ -252,24 +260,6 @@
                     <SolidColorBrush x:Key="HotkeyKeycapFillBrush" Color="#33FBFCFF"/>
                     <SolidColorBrush x:Key="HotkeyKeycapStrokeBrush" Color="#33222A36"/>
 
-                    <!-- AI 视觉工作台：玻璃卡片 / 胶囊输入 / 加载骨架（浅色）。
-                         卡片和输入框同样走半透，玻璃要能透上来 -->
-                    <SolidColorBrush x:Key="AiCardFillBrush" Color="#29FBFCFF"/>
-                    <SolidColorBrush x:Key="AiCardStrokeBrush" Color="#26222A36"/>
-                    <SolidColorBrush x:Key="AiCardHoverStrokeBrush" Color="#3D222A36"/>
-                    <SolidColorBrush x:Key="AiInsetFillBrush" Color="#0C1A2230"/>
-                    <SolidColorBrush x:Key="AiChipFillBrush" Color="#0C1A2230"/>
-                    <SolidColorBrush x:Key="AiChipStrokeBrush" Color="#1712181F"/>
-                    <SolidColorBrush x:Key="AiInputFillBrush" Color="#1FFBFCFF"/>
-                    <SolidColorBrush x:Key="AiInputStrokeBrush" Color="#26222A36"/>
-                    <SolidColorBrush x:Key="AiSkeletonBrush" Color="#121A2230"/>
-                    <SolidColorBrush x:Key="AiEdgeBrush" Color="#1A222A36"/>
-                    <SolidColorBrush x:Key="AiSheenBrush" Color="#8CFFFFFF"/>
-                    <SolidColorBrush x:Key="AiSegmentTrackBrush" Color="#14182028"/>
-                    <SolidColorBrush x:Key="AiGlowBrush" Color="#2E2D6EFA"/>
-                    <SolidColorBrush x:Key="AiWindowBaseBrush" Color="#2EEDF2F6"/>
-                    <SolidColorBrush x:Key="AiSegmentHoverBrush" Color="#A6FAFCFF"/>
-
                     <!-- 系统控件底（TextBox / ComboBox / NumberBox / Button）。
                          这些默认是近乎不透明的白，会把整窗玻璃盖成人造白板；
                          统一压成半透薄面，控件才和卡片是同一种玻璃语言 -->
@@ -329,6 +319,31 @@
                     <SolidColorBrush x:Key="GlassFlyoutFillBrush" Color="#D9FBFCFF"/>
                     <SolidColorBrush x:Key="GlassFlyoutStrokeBrush" Color="#26FFFFFF"/>
                     <SolidColorBrush x:Key="ComboItemSelectedFaceBrush" Color="#382D6EFA"/>
+
+                    <!-- 品牌强调色（浅色）：按钮与开关全局统一，不再由各窗口重复覆写 -->
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#2D6EFA"/>
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#3D7BFA"/>
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#1E5FE6"/>
+                    <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#402D6EFA"/>
+                    <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#00000000"/>
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#00000000"/>
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#00000000"/>
+                    <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#00000000"/>
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#A6FFFFFF"/>
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#2D6EFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#3D7BFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#1E5FE6"/>
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#332D6EFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#2D6EFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#3D7BFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#1E5FE6"/>
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnDisabled" Color="#332D6EFA"/>
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 

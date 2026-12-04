@@ -4,24 +4,34 @@
 
 const HOST = "com.snapflow.vault";
 
-// 桌面端挂起时原生消息可能永不回应：所有请求都带超时，避免 popup 永远停在「读取中」。
+// 桌面端挂起时原生消息可能永不回应：普通请求 10 秒超时；配对弹窗等待 65 秒（略大于桌面端 60 秒）。
 const NATIVE_TIMEOUT_MS = 10000;
+const PAIR_TIMEOUT_MS = 65000;
+
+let tokenPromise = null;
 
 // 关联令牌：首次生成后存在扩展本地，桌面端只存其哈希。
-async function getToken() {
-    const store = await chrome.storage.local.get("token");
-    if (store.token && store.token.length >= 32) return store.token;
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    const token = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
-    await chrome.storage.local.set({ token });
-    return token;
+function getToken() {
+    if (tokenPromise) return tokenPromise;
+    tokenPromise = (async () => {
+        const store = await chrome.storage.local.get("token");
+        if (store.token && store.token.length >= 32) return store.token;
+        const bytes = new Uint8Array(32);
+        crypto.getRandomValues(bytes);
+        const token = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+        await chrome.storage.local.set({ token });
+        return token;
+    })().catch((err) => {
+        tokenPromise = null;
+        throw err;
+    });
+    return tokenPromise;
 }
 
-function sendNative(message) {
+function sendNative(message, timeoutMs = NATIVE_TIMEOUT_MS) {
     let timer;
     const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("桌面端响应超时")), NATIVE_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error("桌面端响应超时")), timeoutMs);
     });
     const native = chrome.runtime.sendNativeMessage(HOST, message);
     // race 超时后底层 native promise 稍后 reject 会变成 unhandledrejection：
@@ -69,8 +79,8 @@ function disconnectedHint(detail) {
 function describeBridgeError(result) {
     switch (result && result.reason) {
         case "rate-limited":
-            return result.retryAfterSeconds
-                ? `请求过于频繁，已暂停 ${result.retryAfterSeconds} 秒，稍后再试。`
+            return Number.isFinite(Number(result.retryAfterSeconds)) && Number(result.retryAfterSeconds) > 0
+                ? `请求过于频繁，已暂停 ${esc(Number(result.retryAfterSeconds))} 秒，稍后再试。`
                 : "请求过于频繁，稍后再试。";
         case "vault-blocked":
             return "密码库文件无法打开（版本过新或已损坏）。请在 SnapFlow 密码库窗口中按指引处理。"
@@ -78,6 +88,14 @@ function describeBridgeError(result) {
         case "integration-disabled":
             notEnabledHint();
             return null;
+        case "not-paired":
+            return "当前扩展尚未与桌面端关联，请先在弹窗完成首次关联确认。";
+        case "bad-url":
+            return "当前页面地址无效或不支持保存。";
+        case "bad-fields":
+            return "输入字段为空或超出长度限制。";
+        case "message-too-large":
+            return "请求消息超过大小限制。";
         default:
             return "桌面端返回异常：<code>" + esc(JSON.stringify(result).slice(0, 140)) + "</code>";
     }
@@ -86,7 +104,7 @@ function describeBridgeError(result) {
 async function pairIfNeeded(token) {
     // 未关联时触发桌面端确认弹窗；用户批准后 get-logins 即可用。
     const browser = navigator.userAgent.includes("Edg/") ? "Edge" : "Chrome";
-    return sendNative({ type: "hello", token, name: `${browser} · SnapFlow 扩展` });
+    return sendNative({ type: "hello", token, name: `${browser} · SnapFlow 扩展` }, PAIR_TIMEOUT_MS);
 }
 
 async function fetchLogins(url) {
@@ -141,7 +159,12 @@ async function fetchLogins(url) {
                     : "关联被拒绝或超时。重试：重新打开本弹窗。");
                 return null;
             }
-            result = await sendNative({ type: "get-logins", token, url });
+            try {
+                result = await sendNative({ type: "get-logins", token, url });
+            } catch (err) {
+                disconnectedHint(err.message || err);
+                return null;
+            }
         } else {
             const hint = describeBridgeError(result);
             if (hint === null) {
@@ -207,9 +230,13 @@ function startTotpTicker() {
         }
         if (expired && activeTab?.url) {
             stopTotpTicker();
-            const entries = await fetchLogins(activeTab.url);
-            if (entries !== null) {
-                renderEntries(entries, activeTab.id);
+            try {
+                const entries = await fetchLogins(activeTab.url);
+                if (entries !== null) {
+                    renderEntries(entries, activeTab.id);
+                }
+            } catch (err) {
+                disconnectedHint(err.message || err);
             }
         }
     }, 1000);
@@ -255,9 +282,13 @@ function renderEntries(entries, tabId) {
             copyTotp.textContent = "复制码";
             copyTotp.addEventListener("click", async (e) => {
                 e.stopPropagation();
-                await navigator.clipboard.writeText(entry.totpCode);
-                copyTotp.textContent = "已复制";
-                setTimeout(() => { copyTotp.textContent = "复制码"; }, 900);
+                try {
+                    await navigator.clipboard.writeText(entry.totpCode);
+                    copyTotp.textContent = "已复制";
+                    setTimeout(() => { copyTotp.textContent = "复制码"; }, 900);
+                } catch {
+                    setHint("无法写入剪贴板。");
+                }
             });
             totpRow.append(codeSpan, ttlSpan, copyTotp);
             text.append(totpRow);
@@ -270,6 +301,14 @@ function renderEntries(entries, tabId) {
         button.textContent = "填充";
         button.addEventListener("click", async () => {
             try {
+                // 填充前二次校验标签页当前 URL，防止弹窗打开期间页面重定向跨站注入凭据（TOCTOU）。
+                const currentTab = await chrome.tabs.get(tabId);
+                if (!currentTab?.url || !activeTab?.url || new URL(currentTab.url).origin !== new URL(activeTab.url).origin) {
+                    button.textContent = "已拦截";
+                    setHint("页面地址已发生变化，已阻止填充以防跨站泄漏。");
+                    return;
+                }
+
                 // 按需注入：先注入填充脚本（定义 window.__snapflowFill），
                 // 再调用填充入口。不再依赖常驻 content script。
                 await chrome.scripting.executeScript({
@@ -284,7 +323,7 @@ function renderEntries(entries, tabId) {
                 const result = injection?.[0]?.result;
                 button.textContent = result?.ok ? "已填 ✓" : "失败";
                 if (result?.ok === false && result?.error) {
-                    setHint(result.error);
+                    setHint(esc(result.error));
                     return;
                 }
             } catch {
@@ -345,7 +384,7 @@ document.getElementById("readFormBtn").addEventListener("click", async () => {
         });
         const data = res?.[0]?.result;
         if (!data?.ok) {
-            setHint(data?.error || "未能从页面读取表单");
+            setHint(esc(data?.error || "未能从页面读取表单"));
             return;
         }
         if (data.username) document.getElementById("saveUser").value = data.username;
@@ -423,9 +462,13 @@ document.getElementById("genBtn").addEventListener("click", async () => {
 document.getElementById("genCopy").addEventListener("click", async () => {
     const value = document.getElementById("genOut").value;
     if (value) {
-        await navigator.clipboard.writeText(value);
-        document.getElementById("genCopy").textContent = "已复制";
-        setTimeout(() => { document.getElementById("genCopy").textContent = "复制"; }, 900);
+        try {
+            await navigator.clipboard.writeText(value);
+            document.getElementById("genCopy").textContent = "已复制";
+            setTimeout(() => { document.getElementById("genCopy").textContent = "复制"; }, 900);
+        } catch {
+            setHint("无法写入剪贴板。");
+        }
     }
 });
 

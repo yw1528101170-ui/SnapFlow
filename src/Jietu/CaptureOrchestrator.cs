@@ -26,7 +26,6 @@ internal sealed class CaptureOrchestrator
     private readonly Action<string, byte[]> _rememberImage;
     private readonly Action<string?> _pinFile;
     private readonly Action<string?> _pinText;
-    private readonly Action<byte[], string?> _openAiVision;
     private readonly CancellationToken _lifetime;
 
     private CancellationTokenSource? _captureCts;
@@ -50,7 +49,6 @@ internal sealed class CaptureOrchestrator
         Action<string, byte[]> rememberImage,
         Action<string?> pinFile,
         Action<string?> pinText,
-        Action<byte[], string?> openAiVision,
         CancellationToken lifetime)
     {
         _queue = queue;
@@ -69,13 +67,14 @@ internal sealed class CaptureOrchestrator
         _rememberImage = rememberImage;
         _pinFile = pinFile;
         _pinText = pinText;
-        _openAiVision = openAiVision;
         _lifetime = lifetime;
     }
 
     /// <summary>退出时取消在途截图（倒计时/长截图滚动）并释放关联的 CTS。</summary>
     public void CancelActive()
     {
+        _captureGeneration++;
+        _counting = false;
         _captureCts?.Cancel();
         _captureCts?.Dispose();
         _captureCts = null;
@@ -251,8 +250,7 @@ internal sealed class CaptureOrchestrator
                 path => _pinFile(path),
                 text => _pinText(text),
                 _notifyInserted,
-                (id, bytes) => _rememberImage(id, bytes),
-                (png, prompt) => _openAiVision(png, prompt));
+                (id, bytes) => _rememberImage(id, bytes));
             await _pipeline.ExecuteAsync(postContext);
         }
         catch (Exception ex)

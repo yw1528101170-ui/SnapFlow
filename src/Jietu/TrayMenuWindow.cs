@@ -157,6 +157,7 @@ internal sealed class TrayMenuWindow : IDisposable
     private int _hoverRow = -1;
     private int _hoverChip = -1;
     private int _selectRow = -1;
+    private readonly bool _gdiplusAcquired;
     private bool _trackingLeave;
     private bool _closed;
     private bool _running;
@@ -165,6 +166,7 @@ internal sealed class TrayMenuWindow : IDisposable
     private TrayMenuWindow()
     {
         _active = this;
+        _gdiplusAcquired = OverlayGdi.AcquireGdiplus();
 
         if (!_classRegistered)
         {
@@ -180,9 +182,6 @@ internal sealed class TrayMenuWindow : IDisposable
             };
             NativeMethods.RegisterClass(ref wc);
             _classRegistered = true;
-
-            var input = OverlayGdi.GdiplusStartupInput.Default;
-            OverlayGdi.GdiplusStartup(out _, ref input, IntPtr.Zero);
         }
 
         var hInstance = NativeMethods.GetModuleHandle(null);
@@ -504,7 +503,7 @@ internal sealed class TrayMenuWindow : IDisposable
         for (var i = 0; i < _layout.Rows.Count; i++)
         {
             var kind = _layout.Rows[i].Kind;
-            if (kind is TrayRowKind.Action or TrayRowKind.Toggle && _layout.Rows[i].Enabled)
+            if (kind is TrayRowKind.Action or TrayRowKind.Toggle or TrayRowKind.Chips && _layout.Rows[i].Enabled)
             {
                 selectable.Add(i);
             }
@@ -519,7 +518,7 @@ internal sealed class TrayMenuWindow : IDisposable
         at = at < 0 ? (delta > 0 ? 0 : selectable.Count - 1) : (at + delta + selectable.Count) % selectable.Count;
         _selectRow = selectable[at];
         _hoverRow = _selectRow;
-        _hoverChip = -1;
+        _hoverChip = _layout.Rows[_selectRow].Kind == TrayRowKind.Chips && _layout.Rows[_selectRow].Chips.Count > 0 ? 0 : -1;
         Repaint();
     }
 
@@ -640,9 +639,17 @@ internal sealed class TrayMenuWindow : IDisposable
                 if (_layout != null && _selectRow >= 0 && _selectRow < _layout.Rows.Count)
                 {
                     var item = _layout.Rows[_selectRow];
-                    if (item.Enabled && item.Command != TrayCommand.None)
+                    if (item.Enabled)
                     {
-                        Close(item.Command);
+                        if (item.Kind == TrayRowKind.Chips && item.Chips.Count > 0)
+                        {
+                            var idx = Math.Clamp(_hoverChip, 0, item.Chips.Count - 1);
+                            Close(item.Chips[idx].Command);
+                        }
+                        else if (item.Command != TrayCommand.None)
+                        {
+                            Close(item.Command);
+                        }
                     }
                 }
 
@@ -722,9 +729,23 @@ internal sealed class TrayMenuWindow : IDisposable
 
     #endregion
 
+    internal static void DisposeActive() => _active?.Dispose();
+
     public void Dispose()
     {
+        Unhook(ref _mouseHook);
+        Unhook(ref _keyboardHook);
+        if (_hwnd != IntPtr.Zero)
+        {
+            NativeMethods.DestroyWindow(_hwnd);
+        }
+
         _canvas.Dispose();
+        if (_gdiplusAcquired)
+        {
+            OverlayGdi.ReleaseGdiplus();
+        }
+
         _active = null;
     }
 }

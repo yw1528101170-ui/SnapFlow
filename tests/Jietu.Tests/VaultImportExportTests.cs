@@ -141,4 +141,17 @@ public sealed class VaultImportExportTests
         Assert.False(result.Ok);
         Assert.Equal(VaultOpenStatus.UnknownFormat, result.Status);
     }
+
+    [Fact]
+    public void ParseCsv_MidFieldQuotesPreservedLiterally_And_ValidateImportRowsRejectsOversizedTotp()
+    {
+        var csv = "name,url,username,password,totp\n\"a\",https://x,u,ab\"cd," + new string('A', VaultLimits.MaxFieldChars + 10) + "\n";
+        var rows = VaultImportExport.ParseCsv(csv);
+        Assert.Single(rows);
+        Assert.Equal("ab\"cd", rows[0].Password);
+
+        var error = VaultImportExport.ValidateImportRows(rows);
+        Assert.NotNull(error);
+        Assert.Contains("两步验证密钥", error);
+    }
 }

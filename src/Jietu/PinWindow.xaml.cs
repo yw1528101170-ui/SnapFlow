@@ -53,6 +53,8 @@ public sealed partial class PinWindow : Window
     private Storyboard? _ghostBreath;
     private int _hudToken;
     private int _barToken;
+    private bool _closed;
+    private (string Path, int Width, int Height, byte[] Pixels)? _pickCache;
 
     public PinWindow()
     {
@@ -74,6 +76,8 @@ public sealed partial class PinWindow : Window
 
         Closed += (_, _) =>
         {
+            _closed = true;
+            _pickCache = null;
             _rectTimer?.Stop();
             _hudTimer?.Stop();
             _ghostBreath?.Stop();
@@ -85,7 +89,6 @@ public sealed partial class PinWindow : Window
 
     public event Action<string>? CopyRequested;
     public event Action<string>? CopyTextRequested;
-    public event Action<byte[]>? AiVisionRequested;
 
     private bool _isGhost;
     public bool IsGhost => _isGhost;
@@ -209,7 +212,6 @@ public sealed partial class PinWindow : Window
 
         // 便签不提供图像相关工具
         OcrBtn.Visibility = Visibility.Collapsed;
-        AiBtn.Visibility = Visibility.Collapsed;
         PickColorBtn.Visibility = Visibility.Collapsed;
 
         var area = ScreenUtil.CursorWorkArea();
@@ -238,16 +240,19 @@ public sealed partial class PinWindow : Window
     {
         _note = false;
         _path = path;
+        _pickCache = null;
+        var bytes = File.ReadAllBytes(path);
         var image = new BitmapImage();
-        // 先把文件字节读入内存流再解码：FileStream 会在 using 结束时释放，
-        // 而 SetSource 的解码可能尚未完成，流先没了会出现偶发空白图。
-        // 内存流不主动 Dispose，由 BitmapImage 持有的包装流保持其存活。
-        var source = new MemoryStream(File.ReadAllBytes(path));
+        // 先把文件字节读入内存流再解码；等待 ImageOpened / ImageFailed 再释放，避免异步解码途中流提前销毁也避免长期泄漏。
+        var source = new MemoryStream(bytes);
+        image.ImageOpened += (_, _) => source.Dispose();
+        image.ImageFailed += (_, _) => source.Dispose();
         image.SetSource(source.AsRandomAccessStream());
 
         Picture.Source = image;
-        var pixelWidth = Math.Max(1, image.PixelWidth);
-        var pixelHeight = Math.Max(1, image.PixelHeight);
+        var hasPngSize = ImageBytes.TryReadPngSize(bytes, out var parsedWidth, out var parsedHeight);
+        var pixelWidth = Math.Max(1, hasPngSize ? parsedWidth : image.PixelWidth);
+        var pixelHeight = Math.Max(1, hasPngSize ? parsedHeight : image.PixelHeight);
         _aspect = pixelWidth / (double)pixelHeight;
         var area = ScreenUtil.CursorWorkArea();
         var maxWidth = Math.Max(160, (int)(area.Width * 0.86));
@@ -542,7 +547,8 @@ public sealed partial class PinWindow : Window
 
     private async void OnPickColor(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_path) || !File.Exists(_path))
+        var path = _path;
+        if (_closed || string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             return;
         }
@@ -560,12 +566,29 @@ public sealed partial class PinWindow : Window
             var relX = Math.Clamp((cursor.X - pos.X) / (double)size.Width, 0.0, 1.0);
             var relY = Math.Clamp((cursor.Y - pos.Y) / (double)size.Height, 0.0, 1.0);
 
-            var png = await File.ReadAllBytesAsync(_path);
-            using var bitmap = await ImageBytes.FromPngAsync(png);
-            var pixels = ImageBytes.ReadBgra(bitmap);
-            var pw = bitmap.PixelWidth;
-            var ph = bitmap.PixelHeight;
-            if (pw <= 0 || ph <= 0 || pixels.Length < pw * ph * 4)
+            byte[] pixels;
+            int pw;
+            int ph;
+            if (_pickCache is { } cached && string.Equals(cached.Path, path, StringComparison.OrdinalIgnoreCase))
+            {
+                (pw, ph, pixels) = (cached.Width, cached.Height, cached.Pixels);
+            }
+            else
+            {
+                var png = await File.ReadAllBytesAsync(path);
+                if (_closed) return;
+                using var bitmap = await ImageBytes.FromPngAsync(png);
+                if (_closed) return;
+                pixels = ImageBytes.ReadBgra(bitmap);
+                pw = bitmap.PixelWidth;
+                ph = bitmap.PixelHeight;
+                if (string.Equals(_path, path, StringComparison.OrdinalIgnoreCase) && pw > 0 && ph > 0 && pixels.Length >= pw * ph * 4)
+                {
+                    _pickCache = (path, pw, ph, pixels);
+                }
+            }
+
+            if (_closed || pw <= 0 || ph <= 0 || pixels.Length < pw * ph * 4)
             {
                 return;
             }
@@ -603,27 +626,10 @@ public sealed partial class PinWindow : Window
 
     private async void OnSaveAs(object sender, RoutedEventArgs e) => await SaveAsAsync();
 
-    private async void OnAiVision(object sender, RoutedEventArgs e)
-    {
-        if (string.IsNullOrWhiteSpace(_path) || !File.Exists(_path))
-        {
-            return;
-        }
-
-        try
-        {
-            var png = await File.ReadAllBytesAsync(_path);
-            AiVisionRequested?.Invoke(png);
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex);
-        }
-    }
-
     private async void OnOcr(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_path) || !File.Exists(_path))
+        var path = _path;
+        if (_closed || string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
             return;
         }
@@ -631,8 +637,10 @@ public sealed partial class PinWindow : Window
         ShowFeedback("正在识别文字…");
         try
         {
-            var png = await File.ReadAllBytesAsync(_path);
+            var png = await File.ReadAllBytesAsync(path);
+            if (_closed) return;
             var text = await OcrService.ReadAsync(png);
+            if (_closed) return;
             if (!string.IsNullOrWhiteSpace(text))
             {
                 CopyTextRequested?.Invoke(text);
@@ -652,6 +660,7 @@ public sealed partial class PinWindow : Window
 
     private async Task SaveAsAsync()
     {
+        if (_closed) return;
         if (NoteContainer.Visibility == Visibility.Visible)
         {
             try
@@ -664,10 +673,11 @@ public sealed partial class PinWindow : Window
                 picker.FileTypeChoices.Add("文本文件", [".txt"]);
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
                 var file = await picker.PickSaveFileAsync();
+                if (_closed) return;
                 if (file != null)
                 {
                     await File.WriteAllTextAsync(file.Path, NoteTextBox.Text);
-                    ShowFeedback("已保存");
+                    if (!_closed) ShowFeedback("已保存");
                 }
             }
             catch (Exception ex)
@@ -677,7 +687,9 @@ public sealed partial class PinWindow : Window
 
             return;
         }
-        if (string.IsNullOrEmpty(_path) || !File.Exists(_path))
+
+        var path = _path;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             return;
         }
@@ -692,14 +704,14 @@ public sealed partial class PinWindow : Window
             picker.FileTypeChoices.Add("PNG 图片", [".png"]);
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
             var file = await picker.PickSaveFileAsync();
-            if (file == null)
+            if (_closed || file == null)
             {
                 return;
             }
 
-            var bytes = await File.ReadAllBytesAsync(_path);
+            var bytes = await File.ReadAllBytesAsync(path);
             await File.WriteAllBytesAsync(file.Path, bytes);
-            ShowFeedback("已保存到 " + Path.GetFileName(file.Path));
+            if (!_closed) ShowFeedback("已保存到 " + Path.GetFileName(file.Path));
         }
         catch (Exception ex)
         {

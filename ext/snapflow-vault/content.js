@@ -17,17 +17,23 @@
         el.dispatchEvent(new Event("change", { bubbles: true }));
     }
 
+    function isVisibleInput(el) {
+        if (!el || el.disabled || el.readOnly || el.getClientRects().length === 0) return false;
+        const style = window.getComputedStyle(el);
+        return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
+    }
+
     // 找可见的密码框；有多个时取第一个（登录表单通常只有一个密码框）。
     function findPasswordInputs() {
         return [...document.querySelectorAll("input[type=password]")]
-            .filter(el => el.getClientRects().length > 0);
+            .filter(isVisibleInput);
     }
 
     // 密码框所在范围内可见、可用的文本类输入框候选（不含密码框本身）。
     function textCandidates(scope, passwordInput) {
         return [...scope.querySelectorAll("input")]
             .filter(el => ["text", "email", "", "tel"].includes((el.getAttribute("type") || "").toLowerCase()))
-            .filter(el => el.getClientRects().length > 0 && !el.disabled && el !== passwordInput);
+            .filter(el => el !== passwordInput && isVisibleInput(el));
     }
 
     // 找用户名输入框，两条规则按优先级：

@@ -73,13 +73,11 @@ public sealed partial class HistoryWindow
 
         AppendGroup(flyout, tools);
 
-        // ③ 输出到桌面 / 交给视觉模型
+        // ③ 输出到桌面
         var extras = new List<MenuFlyoutItem>();
         if (row.IsImage && !string.IsNullOrEmpty(row.ImagePath))
         {
             extras.Add(MenuItem("钉在桌面", MenuGlyph.Display, () => _host.PinFile(row.ImagePath)));
-            // 菜单回调是同步 Action 无法 await：触发即忘，分析内部已捕获异常
-            extras.Add(MenuItem("AI 视觉分析", MenuGlyph.Robot, () => { _ = AnalyzeWithAiAsync(row); }));
         }
         else
         {
@@ -169,7 +167,6 @@ public sealed partial class HistoryWindow
         public const string Text = "\uE8FD";
         public const string Code = "\uE943";
         public const string Refresh = "\uE117";
-        public const string Robot = "\uE99A";
         public const string Display = "\uE7F4";
         public const string Pin = "\uE840";
         public const string Folder = "\uE8B7";
@@ -199,34 +196,25 @@ public sealed partial class HistoryWindow
 
     private Task CopyTextAsCodeBlockAsync(ClipRow row)
     {
-        string? content = _host.ReadText(row.Id);
-        if (string.IsNullOrWhiteSpace(content))
-        {
-            content = row.Preview;
-        }
-        if (!string.IsNullOrWhiteSpace(content))
-        {
-            CodeExtractResult codeExtractResult = CodeExtractService.Process(content);
-            _host.CopyCodeMarkdown(codeExtractResult.Markdown, codeExtractResult.Language);
-        }
-        return Task.CompletedTask;
-    }
-
-    private async Task AnalyzeWithAiAsync(ClipRow row)
-    {
-        if (string.IsNullOrEmpty(row.ImagePath) || !File.Exists(row.ImagePath))
-        {
-            return;
-        }
         try
         {
-            byte[] png = await File.ReadAllBytesAsync(row.ImagePath);
-            _host.OpenAiVision(png);
+            string? content = _host.ReadText(row.Id);
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                content = row.Preview;
+            }
+            if (!string.IsNullOrWhiteSpace(content))
+            {
+                CodeExtractResult codeExtractResult = CodeExtractService.Process(content);
+                _host.CopyCodeMarkdown(codeExtractResult.Markdown, codeExtractResult.Language);
+            }
         }
         catch (Exception ex)
         {
             Log.Error(ex);
         }
+
+        return Task.CompletedTask;
     }
 
     private async Task TriggerOcrAsync(ClipRow row, bool force = false)

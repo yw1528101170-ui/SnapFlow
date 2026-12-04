@@ -106,6 +106,34 @@ internal static class ScreenUtil
         return FitAt(hwnd, point.X, point.Y, dipWidth, dipHeight);
     }
 
+    /// <summary>在鼠标所在显示器工作区内居中摆放指定 DIP 尺寸的窗口。</summary>
+    public static RectInt32 CenterOnCursorMonitor(IntPtr hwnd, int dipWidth, int dipHeight)
+    {
+        NativeMethods.GetCursorPos(out var point);
+        var area = DisplayArea.GetFromPoint(new PointInt32(point.X, point.Y), DisplayAreaFallback.Nearest);
+        var scale = MonitorScale(Win32Interop.GetMonitorFromDisplayId(area.DisplayId), hwnd);
+        var work = area.WorkArea;
+        var width = Math.Clamp((int)Math.Round(dipWidth * scale), 1, Math.Max(1, work.Width));
+        var height = Math.Clamp((int)Math.Round(dipHeight * scale), 1, Math.Max(1, work.Height));
+        var x = work.X + Math.Max(0, (work.Width - width) / 2);
+        var y = work.Y + Math.Max(0, (work.Height - height) / 2);
+        return new RectInt32(x, y, width, height);
+    }
+
+    /// <summary>把窗口物理像素尺寸按当前窗口 DPI 折算回 DIP，用于跨缩放屏幕持久化。</summary>
+    public static (int Width, int Height) ToDipSize(IntPtr hwnd, int widthPx, int heightPx)
+    {
+        var scale = MonitorScale(IntPtr.Zero, hwnd);
+        if (scale <= 0)
+        {
+            scale = 1;
+        }
+
+        return (
+            Math.Max(1, (int)Math.Round(widthPx / scale)),
+            Math.Max(1, (int)Math.Round(heightPx / scale)));
+    }
+
     /// <summary>
     /// 以某个屏幕坐标（通常是窗口左上角）为锚点换尺寸：DIP → 物理像素，并夹进该显示器工作区。
     /// 用于锁定/解锁这类「同一窗口换布局」的场景——只改大小，不跟着鼠标跑。

@@ -34,8 +34,8 @@ internal static class SensitiveForeground
     };
 
     // 已展开别名的排除集合：配置里只有 wechat.exe 时，微信 4.x 的 weixin.exe 也必须命中。
-    private static HashSet<string> _ignored = new(StringComparer.OrdinalIgnoreCase);
-    private static bool _recordTerminals;
+    private static volatile HashSet<string> _ignored = new(StringComparer.OrdinalIgnoreCase);
+    private static volatile bool _recordTerminals;
 
     // 密码库主窗口句柄：窗口激活时注册，激活丢失时清除。是自身进程的窗口，
     // 不能按进程名识别（会把 SnapFlow 自己的所有窗口都挡掉），必须按句柄精确挡。
@@ -128,10 +128,11 @@ internal static class SensitiveForeground
 
         var x = info.RcCaret.Left + (info.RcCaret.Width / 2);
         var y = info.RcCaret.Top + (info.RcCaret.Height / 2);
+        IAccessible? acc = null;
         try
         {
             var point = new NativeMethods.Point { X = x, Y = y };
-            var hr = AccessibleObjectFromPoint(point, out var acc, out var child);
+            var hr = AccessibleObjectFromPoint(point, out acc, out var child);
             if (hr != 0 || acc == null)
             {
                 return false;
@@ -144,6 +145,13 @@ internal static class SensitiveForeground
         {
             Log.Info("密码框检查失败：" + ex.Message);
             return false;
+        }
+        finally
+        {
+            if (acc != null && Marshal.IsComObject(acc))
+            {
+                Marshal.ReleaseComObject(acc);
+            }
         }
     }
 

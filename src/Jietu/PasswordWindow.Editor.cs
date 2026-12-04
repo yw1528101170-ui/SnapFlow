@@ -618,6 +618,31 @@ public sealed partial class PasswordWindow
         }
     }
 
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Escape)
+        {
+            return;
+        }
+
+        if (_vault.IsUnlocked && SearchBox.Text.Length > 0)
+        {
+            e.Handled = true;
+            ClearSearch();
+            return;
+        }
+
+        if (_vault.IsUnlocked && _editorVisible)
+        {
+            e.Handled = true;
+            OnCancelEdit(this, new RoutedEventArgs());
+            return;
+        }
+
+        e.Handled = true;
+        Dismiss();
+    }
+
     private void OnAccNew(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;

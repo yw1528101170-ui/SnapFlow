@@ -283,11 +283,17 @@ public sealed partial class VaultSession : IDisposable
 
         ValidateMasterPassword(newPassword);
 
+        // 先刷出已排队的修改再暂停捕获：如果先置 _suspendCapture，CaptureSnapshot() 返回 null 会吞掉未落盘改动。
+        await _scheduler.FlushAsync(ct).ConfigureAwait(true);
+
         // 暂停捕获：改密期间若有旧密钥的快照落盘，会把旧内容写回新文件（旧密钥已作废，等于数据回滚）。
         _suspendCapture = true;
         try
         {
-            await _scheduler.FlushAsync(ct).ConfigureAwait(true);
+            if (_data == null || _key == null || _state != VaultState.Unlocked)
+            {
+                throw new InvalidOperationException("库已锁定，已取消修改主密码。");
+            }
 
             // 只克隆一次，之后全程不碰 UI 线程的数据（改密期间界面是模态的，不会再有编辑）。
             var data = _data.CloneForBackground();
@@ -303,33 +309,24 @@ public sealed partial class VaultSession : IDisposable
                     .ConfigureAwait(true);
                 progress?.Report(50);
 
-                var payload = await Task.Run(() => VaultPayloadWriter.Write(data), ct).ConfigureAwait(true);
-                byte[] file;
-                try
-                {
-                    // NewVaultHeader 的 CipherLength=0，必须先按实际载荷长度补齐，
-                    // 否则 SealPayload 的 AAD 一致性断言必抛——"修改主密码"永远失败。
-                    var sealedHeader = header.WithPlaintextLength(payload.Length);
-                    var body = VaultCrypto.SealPayload(sealedHeader, newKey, payload);
-                    file = new byte[VaultFormat.HeaderLength + body.Length];
-                    sealedHeader.ToBytes().CopyTo(file, 0);
-                    body.CopyTo(file, VaultFormat.HeaderLength);
-                    header = sealedHeader;
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(payload);
-                }
+                var file = await Task.Run(
+                    () => VaultCrypto.SealFile(data, header, newKey, out header), ct)
+                    .ConfigureAwait(true);
 
                 progress?.Report(80);
                 await Task.Run(() => VaultStore.Save(_vaultPath, file, ct), ct).ConfigureAwait(true);
                 progress?.Report(100);
 
                 // 只有文件已经原子替换成功，才允许换内存里的密钥；
-                // 任何异常都必须让旧密钥继续可用（用户还能用原密码解锁）。
+                // 若等待期间会话已被锁定（_data == null / _state != Unlocked），绝不能把新密钥挂到已锁定会话上。
                 await _keyGate.WaitAsync(CancellationToken.None).ConfigureAwait(true);
                 try
                 {
+                    if (_data == null || _state != VaultState.Unlocked)
+                    {
+                        return;
+                    }
+
                     var previous = _key;
                     _key = newKey;
                     newKey = null;
@@ -428,9 +425,12 @@ public sealed partial class VaultSession : IDisposable
         return cleared;
     }
 
-    /// <summary>体检（纯计算，不写盘）。条目多时调用方应放后台线程。</summary>
+    /// <summary>体检（纯计算，不写盘）。克隆后台只读副本后执行，避免 UI 与后台并发读写。</summary>
     public VaultHealthReport ComputeHealth(VaultHealthOptions? options = null, CancellationToken ct = default)
-        => _data == null ? VaultHealthReport.Empty : VaultHealthService.Compute(_data, options, ct);
+        => _data == null ? VaultHealthReport.Empty : VaultHealthService.Compute(_data.CloneForBackground(), options, ct);
+
+    /// <summary>后台体检专用：在 UI 线程克隆快照后再交给 Task.Run。</summary>
+    internal VaultData? CloneDataForBackground() => _data?.CloneForBackground();
 
     /// <summary>
     /// 立即锁定（不等待挂起的保存）。只用于"已经来不及保存"的场景；
@@ -587,6 +587,7 @@ public sealed partial class VaultSession : IDisposable
 
         Lock();
         _scheduler.Dispose();
+        _keyGate.Dispose();
         _idleTimer.Stop();
         if (App.SessionLockedSink is { } sink && _sessionLockedHandler != null)
         {
@@ -654,7 +655,9 @@ public sealed partial class VaultSession : IDisposable
                 _state = VaultState.Missing;
                 _block = VaultBlockInfo.None;
                 Log.Info($"密码库：检测到 v1 旧库，按未初始化处理（创建时改名留档）。路径={_vaultPath}，字节={bytes}");
-                return null;
+                return new VaultUnlockOutcome(
+                    false, VaultOpenStatus.LegacyFormat, VaultMessages.UnlockFailedTitle, VaultMessages.VaultMissing, null,
+                    VaultBlockKind.None);
 
             case VaultOpenStatus.NewerFormat:
                 _state = VaultState.Blocked;
@@ -705,6 +708,17 @@ public sealed partial class VaultSession : IDisposable
         => kind == VaultBlockKind.UnknownFile
             ? VaultMessages.BlockUnknownBody(_vaultPath)
             : VaultMessages.BlockIntegrityBody(_vaultPath);
+
+    /// <summary>在 UI 线程重新读取当前路径并分类（阻断态「重新检测」按钮使用）。</summary>
+    public void Reclassify()
+    {
+        if (IsUnlocked)
+        {
+            return;
+        }
+
+        ClassifyCurrentFile(createCorruptBackup: false);
+    }
 
     /// <summary>只刷新会话状态（构造时与锁定后使用），不返回文案。</summary>
     private void ClassifyCurrentFile(bool createCorruptBackup)

@@ -177,13 +177,11 @@ public sealed partial class OverlayWindow
         var longCapture = _longCapture && !extract && !extractCode;
         var translate = _translateRequested;
         var share = _shareRequested;
-        var aiVision = _aiVisionRequested;
         _extractText = false;
         _extractCode = false;
         _longCapture = false;
         _translateRequested = false;
         _shareRequested = false;
-        _aiVisionRequested = false;
         if (_current is not PixelRect rect)
         {
             return null;
@@ -222,22 +220,15 @@ public sealed partial class OverlayWindow
             Height = rect.Height,
             Pixels = AnnotationRenderer.Render(cropped, rect.Width, rect.Height, local),
             // 贴图与其它捕获后动作互斥：工具栏按钮各只置一个标志，这里防御性兜底。
-            Pin = pin && !extract && !extractCode && !longCapture && !translate && !aiVision && !share,
+            Pin = pin && !extract && !extractCode && !longCapture && !translate && !share,
             ExtractText = extract,
             ExtractCode = extractCode,
             LongCapture = longCapture,
             Translate = translate,
             Share = share,
-            AiVision = aiVision,
             ScreenX = _monitor.X + rect.X,
             ScreenY = _monitor.Y + rect.Y,
         };
-    }
-
-    private void OnAiVision(object sender, RoutedEventArgs e)
-    {
-        _aiVisionRequested = true;
-        Confirm();
     }
 
     private async void OnSmartRedact(object sender, RoutedEventArgs e)
@@ -833,7 +824,7 @@ public sealed partial class OverlayWindow
             B = _blue,
             G = _green,
             R = _red,
-            Points = [(rect.X, rect.Y), (rect.X + rect.Width - 1, rect.Y + rect.Height - 1)],
+            Points = [(rect.X, rect.Y), (rect.X + rect.Width, rect.Y + rect.Height)],
             Text = "full",
             WidthPx = block,
         });
@@ -1103,7 +1094,11 @@ public sealed partial class OverlayWindow
             R = _red,
             Points = points,
             Text = text,
-            FontPx = kind is AnnotateKind.Text or AnnotateKind.Number ? (int)Math.Round(_fontDip * Scale) : 0,
+            FontPx = kind is AnnotateKind.Text or AnnotateKind.Number
+                ? (int)Math.Round(_fontDip * Scale)
+                : kind == AnnotateKind.Emoji
+                    ? (int)Math.Round(32 * Scale)
+                    : 0,
             WidthPx = kind is AnnotateKind.Text or AnnotateKind.Number ? 0 : kind == AnnotateKind.Mosaic ? BrushRadius() : StrokePixels(kind),
         };
     }

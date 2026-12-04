@@ -43,13 +43,14 @@ public sealed class OsdWindow : IDisposable
 
     private readonly IntPtr _hwnd;
     private readonly NativeMethods.WndProc _wndProc;
-    private readonly nuint _gdiplusToken;
+    private readonly bool _gdiplusAcquired;
     private readonly DispatcherQueueTimer? _frameTimer;
     private readonly LayeredCanvas _canvas = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly object _lock = new();
     // 渲染专用锁：GDI+ 绘制已移出 _lock（见 OnFrame），用它串行化 OnFrame 与 SetPosition/SetTargetDisplay 的绘制。
     private readonly object _renderLock = new();
+    private bool _disposed;
     private bool _enabled;
     private bool _hiddenByCapture;
     private string _targetDisplay = "Primary";
@@ -115,10 +116,16 @@ public sealed class OsdWindow : IDisposable
         }
     }
 
+    private readonly record struct RenderSnapshot(
+        string TargetDisplay,
+        bool Seeded,
+        float Expand,
+        float Reveal,
+        OsdRenderer.Metrics Display);
+
     public OsdWindow()
     {
-        var input = OverlayGdi.GdiplusStartupInput.Default;
-        OverlayGdi.GdiplusStartup(out _gdiplusToken, ref input, IntPtr.Zero);
+        _gdiplusAcquired = OverlayGdi.AcquireGdiplus();
 
         _wndProc = (hwnd, msg, wParam, lParam) => NativeMethods.DefWindowProc(hwnd, msg, wParam, lParam);
         var hInst = NativeMethods.GetModuleHandle(null);
@@ -210,18 +217,23 @@ public sealed class OsdWindow : IDisposable
 
     public void SetTargetDisplay(string targetDisplay)
     {
+        RenderSnapshot snapshot = default;
         bool needsRender;
         lock (_lock)
         {
             _targetDisplay = string.Equals(targetDisplay, "FollowCursor", StringComparison.OrdinalIgnoreCase) ? "FollowCursor" : "Primary";
             needsRender = IsVisible && _seeded;
+            if (needsRender)
+            {
+                snapshot = CaptureRenderSnapshotLocked();
+            }
         }
 
         // 与 OnFrame 相同的纪律：整帧渲染（几 ms）不要在持有 _lock 时做，
         // 否则会阻塞 UpdateMetrics 入队与设置页读取。
         if (needsRender)
         {
-            RenderFrame();
+            RenderFrame(in snapshot);
         }
     }
 
@@ -231,6 +243,7 @@ public sealed class OsdWindow : IDisposable
     /// </summary>
     public async Task RetractAsync(int timeoutMs = 320)
     {
+        TaskCompletionSource? tcs = null;
         Task hidden;
         lock (_lock)
         {
@@ -250,13 +263,21 @@ public sealed class OsdWindow : IDisposable
                 return;
             }
 
-            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _hideCompletion?.TrySetResult();
+            tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _hideCompletion = tcs;
             StartTicking();
             hidden = tcs.Task;
         }
 
         await Task.WhenAny(hidden, Task.Delay(timeoutMs));
+        lock (_lock)
+        {
+            if (ReferenceEquals(_hideCompletion, tcs))
+            {
+                _hideCompletion = null;
+            }
+        }
     }
 
     /// <summary>截图结束：以弹簧展开动画复位（顶部居中从紧凑态重新长出来）。</summary>
@@ -318,7 +339,8 @@ public sealed class OsdWindow : IDisposable
             }
             else
             {
-                RenderFrame();
+                var snapshot = CaptureRenderSnapshotLocked();
+                RenderFrame(in snapshot);
             }
 
             return;
@@ -382,6 +404,7 @@ public sealed class OsdWindow : IDisposable
     private void OnFrame()
     {
         bool render;
+        RenderSnapshot snapshot = default;
         lock (_lock)
         {
             double now = _clock.Elapsed.TotalMilliseconds;
@@ -458,33 +481,41 @@ public sealed class OsdWindow : IDisposable
             {
                 StopTicking();
             }
+
+            if (render)
+            {
+                snapshot = CaptureRenderSnapshotLocked();
+            }
         }
 
         // GDI+ 绘制放在 _lock 外：整帧渲染耗时（约几 ms）会阻塞同锁的 UpdateMetrics/TryEnqueue 与设置页读取。
         // 上面已在锁内完成全部动画推进与「要不要画」的判定，这里只消费快照语义的字段。
         if (render)
         {
-            RenderFrame();
+            RenderFrame(in snapshot);
         }
     }
+
+    private RenderSnapshot CaptureRenderSnapshotLocked()
+        => new(_targetDisplay, _seeded, _expand, _reveal, _display);
 
     #endregion
 
     #region 渲染与定位
 
-    private void RenderFrame()
+    private void RenderFrame(in RenderSnapshot snapshot)
     {
-        // 用独立渲染锁串行化（OnFrame 已在 _lock 外调用这里，SetPosition/SetTargetDisplay 在持有 _lock 时调用）。
+        // 用独立渲染锁串行化（OnFrame 已在 _lock 外调用这里，SetTargetDisplay 亦已在 _lock 外调用）。
         // 该锁内不再获取 _lock，两把锁不会嵌套成环。
         lock (_renderLock)
         {
-            if (_hwnd == IntPtr.Zero || !_seeded)
+            if (_disposed || _hwnd == IntPtr.Zero || !snapshot.Seeded)
             {
                 return;
             }
 
             DisplayArea area;
-            if (string.Equals(_targetDisplay, "FollowCursor", StringComparison.OrdinalIgnoreCase)
+            if (string.Equals(snapshot.TargetDisplay, "FollowCursor", StringComparison.OrdinalIgnoreCase)
                 && NativeMethods.GetCursorPos(out var pt))
             {
                 area = DisplayArea.GetFromPoint(new PointInt32(pt.X, pt.Y), DisplayAreaFallback.Nearest);
@@ -503,7 +534,7 @@ public sealed class OsdWindow : IDisposable
                 scale = dpiX / 96f;
             }
 
-            var layout = OsdRenderer.Layout(scale, _expand, _display);
+            var layout = OsdRenderer.Layout(scale, snapshot.Expand, snapshot.Display);
             if (layout.BufferWidth <= 0 || layout.BufferHeight <= 0)
             {
                 return;
@@ -514,7 +545,7 @@ public sealed class OsdWindow : IDisposable
                 return;
             }
 
-            var frame = layout with { Reveal = _reveal };
+            var frame = layout with { Reveal = snapshot.Reveal };
 
             var bounds = area.OuterBounds;
             // 画布两侧留白对称，窗口整体贴着屏幕顶部、按屏幕中线对齐
@@ -529,9 +560,9 @@ public sealed class OsdWindow : IDisposable
             _cardH = (int)MathF.Round(layout.CardHeight);
             _cardValid = true;
 
-            var glassImage = UpdateGlass(scale);
+            var glassImage = UpdateGlass(scale, snapshot.Reveal);
 
-            OsdRenderer.Draw(_canvas.Graphics, frame, _display, glassImage);
+            OsdRenderer.Draw(_canvas.Graphics, frame, snapshot.Display, glassImage);
 
             DumpCanvasOnce();
 
@@ -579,9 +610,9 @@ public sealed class OsdWindow : IDisposable
     /// 展开动画中间那几帧高度变化直接用上一张拉伸（渲染器按卡片矩形缩放画）。
     /// 背景有没有变由 ScreenGlass 的签名比对决定——没变就是一次廉价的 BitBlt + 比对。
     /// </summary>
-    private IntPtr UpdateGlass(float scale)
+    private IntPtr UpdateGlass(float scale, float reveal)
     {
-        if (!_glassAllowed || _reveal <= 0.01f || _cardW < 8)
+        if (!_glassAllowed || reveal <= 0.01f || _cardW < 8)
         {
             return IntPtr.Zero;
         }
@@ -691,21 +722,26 @@ public sealed class OsdWindow : IDisposable
     {
         lock (_lock)
         {
+            _disposed = true;
             StopTicking();
             HideInternal();
         }
 
-        if (_hwnd != IntPtr.Zero)
+        lock (_renderLock)
         {
-            NativeMethods.DestroyWindow(_hwnd);
+            if (_hwnd != IntPtr.Zero)
+            {
+                NativeMethods.DestroyWindow(_hwnd);
+            }
+
+            _canvas.Dispose();
+            _glass?.Dispose();
+            _glass = null;
         }
 
-        _canvas.Dispose();
-        _glass?.Dispose();
-        _glass = null;
-        if (_gdiplusToken != 0)
+        if (_gdiplusAcquired)
         {
-            OverlayGdi.GdiplusShutdown(_gdiplusToken);
+            OverlayGdi.ReleaseGdiplus();
         }
     }
 }

@@ -1,0 +1,133 @@
+/* ═══════════════════════════════════════════════════════════════
+   SnapFlow Markdown 主题与设计令牌
+   与 WinUI Styles/Tokens.xaml 对齐（品牌蓝 #2D6EFA / 深色 #6D9BFF）
+   ═══════════════════════════════════════════════════════════════ */
+:root {
+  --sf-font-sans: "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei",
+                  -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --sf-font-mono: "Cascadia Mono", "JetBrains Mono", "Consolas", monospace;
+  --sf-font-size: 16px;
+  --sf-measure: 820px;
+
+  --sf-radius-sm: 6px;
+  --sf-radius-md: 8px;
+  --sf-radius-lg: 10px;
+
+  --sf-bg: #ffffff;
+  --sf-panel: #f8f9fc;
+  --sf-panel-elevated: #ffffff;
+  --sf-fg: #1b1f26;
+  --sf-fg-soft: #545c6a;
+  --sf-fg-dim: #868e9c;
+  --sf-line: #e6e9f0;
+  --sf-line-strong: #d4d9e3;
+  --sf-hover: rgba(17, 24, 39, .055);
+  --sf-active: rgba(17, 24, 39, .09);
+  --sf-code-bg: #f6f8fb;
+  --sf-code-bar: #eff2f7;
+  --sf-code-inline: #eef1f6;
+  --sf-accent: #2D6EFA;
+  --sf-accent-soft: rgba(45, 110, 250, .10);
+  --sf-accent-border: rgba(45, 110, 250, .30);
+  --sf-quote-bg: #f6f8fc;
+  --sf-shadow: rgba(15, 23, 42, .12);
+  --sf-scrollbar-thumb: #cfd5e0;
+  --sf-scrollbar-thumb-hover: #9aa3b2;
+  --sf-scrollbar-track: transparent;
+  --sf-warn-bg: #fff8eb;
+  --sf-warn-border: #f5d393;
+  --sf-warn-fg: #7a4b00;
+}
+
+html {
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --sf-bg: #0f1115;
+  --sf-panel: #14171d;
+  --sf-panel-elevated: #1a1e26;
+  --sf-fg: #e4e8ef;
+  --sf-fg-soft: #a6adba;
+  --sf-fg-dim: #737c89;
+  --sf-line: #232730;
+  --sf-line-strong: #323846;
+  --sf-hover: rgba(220, 230, 242, .065);
+  --sf-active: rgba(220, 230, 242, .11);
+  --sf-code-bg: #161920;
+  --sf-code-bar: #1b1f28;
+  --sf-code-inline: #1e222b;
+  --sf-accent: #6D9BFF;
+  --sf-accent-soft: rgba(109, 155, 255, .15);
+  --sf-accent-border: rgba(109, 155, 255, .36);
+  --sf-quote-bg: #141820;
+  --sf-shadow: rgba(0, 0, 0, .52);
+  --sf-scrollbar-thumb: #2b313d;
+  --sf-scrollbar-thumb-hover: #495264;
+  --sf-scrollbar-track: transparent;
+  --sf-warn-bg: #261e10;
+  --sf-warn-border: #664917;
+  --sf-warn-fg: #ffd58a;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--sf-bg);
+  color: var(--sf-fg);
+  font-family: var(--sf-font-sans);
+  accent-color: var(--sf-accent);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 查找高亮（CSS Custom Highlight API） */
+::highlight(sf-search) {
+  background-color: rgba(250, 204, 21, .42);
+  color: inherit;
+}
+
+html[data-theme="dark"] ::highlight(sf-search) {
+  background-color: rgba(250, 204, 21, .28);
+  color: inherit;
+}
+
+::highlight(sf-search-active) {
+  background-color: #2D6EFA;
+  color: #ffffff;
+}
+
+html[data-theme="dark"] ::highlight(sf-search-active) {
+  background-color: #6D9BFF;
+  color: #0f1115;
+}
+
+/* 标准滚动条 + 兼容回退 */
+.sf-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sf-scrollbar-thumb) var(--sf-scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .sf-scroll {
+    scrollbar-width: auto;
+  }
+  .sf-scroll::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .sf-scroll::-webkit-scrollbar-track {
+    background: var(--sf-scrollbar-track);
+  }
+  .sf-scroll::-webkit-scrollbar-thumb {
+    background: var(--sf-scrollbar-thumb);
+    border-radius: 99px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  .sf-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: var(--sf-scrollbar-thumb-hover);
+  }
+}

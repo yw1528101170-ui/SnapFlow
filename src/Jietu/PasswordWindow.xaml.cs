@@ -39,6 +39,7 @@ public sealed partial class PasswordWindow : Window
     private readonly AppHost _host;
     private readonly VaultSession _vault;
     private bool _open;
+    private ContentDialog? _activeDialog;
     private string? _selectedId;
     // 正在编辑的条目是否已存在于库中（决定保存是更新还是插入）。
     private bool _editingExisting;
@@ -202,6 +203,20 @@ public sealed partial class PasswordWindow : Window
         ClearEditor();
     }
 
+    public async Task<bool> ShowPairConfirmAsync(string displayName)
+    {
+        if (_activeDialog != null)
+        {
+            return false;
+        }
+
+        return await ShowAppConfirmAsync(
+            "浏览器关联确认",
+            $"浏览器「{displayName}」请求关联 SnapFlow 密码库。\n\n关联后即可在你解锁密码库时读取匹配站点的凭据。\n\n只在你亲自安装并启用扩展时才允许。",
+            "允许关联",
+            danger: true);
+    }
+
     /// <summary>
     /// 应用内确认 / 提示对话框（替代 Win32 MessageBox）：跟随窗口主题与明暗色。
     /// confirmText 为 null 时只有「知道了」一个按钮，用于纯提示；
@@ -209,6 +224,11 @@ public sealed partial class PasswordWindow : Window
     /// </summary>
     private async Task<bool> ShowAppConfirmAsync(string title, string message, string? confirmText, bool danger = false)
     {
+        if (_activeDialog != null || Content.XamlRoot == null)
+        {
+            return false;
+        }
+
         var dialog = new ContentDialog
         {
             Title = title,
@@ -235,13 +255,29 @@ public sealed partial class PasswordWindow : Window
         }
 
         dialog.Glassify();
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        _activeDialog = dialog;
+        try
+        {
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeDialog, dialog))
+            {
+                _activeDialog = null;
+            }
+        }
     }
 
-    /// <summary>窗口内模态对话框。窗口可能处于隐藏态，隐藏时退回 MessageBox 提示。</summary>
+    /// <summary>窗口内模态对话框。已存在活动弹窗时跳过，避免 WinUI 抛出并发异常。</summary>
     private async Task<ContentDialogResult> ShowVaultDialog(
         string title, UIElement content, string primaryText, Func<string?>? validate = null)
     {
+        if (_activeDialog != null || Content.XamlRoot == null)
+        {
+            return ContentDialogResult.None;
+        }
+
         // 校验失败时就地显示原因，别把对话框关掉让人重开重输
         var error = new TextBlock
         {
@@ -281,20 +317,19 @@ public sealed partial class PasswordWindow : Window
             };
         }
 
-        return await dialog.ShowAsync();
+        _activeDialog = dialog;
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeDialog, dialog))
+            {
+                _activeDialog = null;
+            }
+        }
     }
-
-    // 列表头像调色板：按标题哈希取色，同一条目颜色稳定。
-    private static readonly Color[] AvatarPalette =
-    [
-        Color.FromArgb(0xFF, 0x2D, 0x6E, 0xFA), // 品牌蓝
-        Color.FromArgb(0xFF, 0x73, 0x41, 0xF5), // 紫
-        Color.FromArgb(0xFF, 0x00, 0xB9, 0xFF), // 天蓝
-        Color.FromArgb(0xFF, 0x10, 0xB9, 0x81), // 绿
-        Color.FromArgb(0xFF, 0xF5, 0x9E, 0x0B), // 琥珀
-        Color.FromArgb(0xFF, 0xEC, 0x48, 0x99), // 粉
-        Color.FromArgb(0xFF, 0x8B, 0x5C, 0xF6), // 蓝紫
-    ];
 
     /// <summary>当前编辑中的密码：显示态明文在 TextBox（可能被改过），否则取 PasswordBox。</summary>
     private string CurrentPassword => PasswordBox.Visibility == Visibility.Visible

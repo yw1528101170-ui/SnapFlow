@@ -22,8 +22,14 @@ public sealed partial class PasswordWindow
             return;
         }
 
-        // 5000 条约几十毫秒，放后台避免一次可见的停顿。
-        var report = await Task.Run(() => _vault.ComputeHealth());
+        // 在 UI 线程先克隆只读快照，再送后台计算（5000 条约几十毫秒）。
+        var snapshot = _vault.CloneDataForBackground();
+        if (snapshot == null)
+        {
+            return;
+        }
+
+        var report = await Task.Run(() => VaultHealthService.Compute(snapshot));
         await ShowHealthDialog(report);
     }
 

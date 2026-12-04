@@ -13,12 +13,7 @@ internal sealed class ScreenGlass : IDisposable
     /// <summary>模糊源先缩小一半再算：重磨砂不差这点细节，成本却掉到 1/4。</summary>
     private const int DownSample = 2;
 
-    private IntPtr _memDc = IntPtr.Zero;
-    private IntPtr _dib = IntPtr.Zero;
-    private IntPtr _oldBmp = IntPtr.Zero;
-    private IntPtr _bits = IntPtr.Zero;
-    private int _regionW;
-    private int _regionH;
+    private DibSection? _region;
 
     private readonly LayeredCanvas _canvas = new();
     private byte[] _src = [];
@@ -59,9 +54,13 @@ internal sealed class ScreenGlass : IDisposable
         // 抓回来是未定义内容（通常全黑），折射取样会把黑边吃进玻璃边缘。
         // 卡片在抓回来的区域里的位置同步跟着偏移，这样取样坐标不会错位。
         // 卡片本体永远完整落在屏幕内（它就在屏幕上显示着），只有余量会被裁。
-        int padLeft = Math.Min(margin, Math.Max(0, screenX));
-        int padTop = Math.Min(margin, Math.Max(0, screenY));
         GetVirtualScreenBounds(out var virtualBounds);
+        int padLeft = virtualBounds.Left == int.MinValue
+            ? Math.Min(margin, Math.Max(0, screenX))
+            : Math.Min(margin, Math.Max(0, screenX - virtualBounds.Left));
+        int padTop = virtualBounds.Top == int.MinValue
+            ? Math.Min(margin, Math.Max(0, screenY))
+            : Math.Min(margin, Math.Max(0, screenY - virtualBounds.Top));
         int padRight = Math.Min(margin, Math.Max(0, virtualBounds.Right - screenX - cardW));
         int padBottom = Math.Min(margin, Math.Max(0, virtualBounds.Bottom - screenY - cardH));
         int regionW = cardW + padLeft + padRight;
@@ -80,8 +79,7 @@ internal sealed class ScreenGlass : IDisposable
         try
         {
             // 只抓卡片周边一小块，成本与窗口大小无关；CAPTUREBLT 不用，纯 SRCCOPY 最快
-            if (!NativeMethods.BitBlt(_memDc, 0, 0, regionW, regionH, screen,
-                    screenX - padLeft, screenY - padTop, NativeMethods.SrcCopy))
+            if (_region == null || !_region.BitBltFrom(screen, screenX - padLeft, screenY - padTop, NativeMethods.SrcCopy))
             {
                 return Result.Failed;
             }
@@ -91,7 +89,7 @@ internal sealed class ScreenGlass : IDisposable
             NativeMethods.ReleaseDC(IntPtr.Zero, screen);
         }
 
-        Marshal.Copy(_bits, _src, 0, regionW * regionH * 4);
+        _region.CopyTo(_src);
 
         // 锁屏 / UAC / 受保护内容下 BitBlt 会成功但整块全黑，这时宁可用上一张也别糊一块黑玻璃
         if (IsMostlyBlank(_src, regionW * regionH))
@@ -158,53 +156,24 @@ internal sealed class ScreenGlass : IDisposable
 
     private bool EnsureRegion(int width, int height)
     {
-        if (_memDc != IntPtr.Zero && width == _regionW && height == _regionH)
+        if (_region != null && _region.Width == width && _region.Height == height)
         {
             return true;
         }
 
         ReleaseRegion();
 
-        var screen = NativeMethods.GetDC(IntPtr.Zero);
-        if (screen == IntPtr.Zero)
+        _region = DibSection.TryCreate(width, height);
+        if (_region == null)
         {
             return false;
         }
 
-        try
-        {
-            _memDc = NativeMethods.CreateCompatibleDC(screen);
-            var bmi = new NativeMethods.BitmapInfo
-            {
-                Header = new NativeMethods.BitmapInfoHeader
-                {
-                    BiSize = 40,
-                    BiWidth = width,
-                    BiHeight = -height,   // Top-down，和 GlassSurface 的扫描线方向一致
-                    BiPlanes = 1,
-                    BiBitCount = 32,
-                    BiCompression = NativeMethods.BiRgb,
-                },
-            };
-
-            _dib = NativeMethods.CreateDIBSection(screen, ref bmi, 0, out _bits, IntPtr.Zero, 0);
-            if (_dib == IntPtr.Zero || _bits == IntPtr.Zero)
-            {
-                ReleaseRegion();
-                return false;
-            }
-
-            _oldBmp = NativeMethods.SelectObject(_memDc, _dib);
-            _regionW = width;
-            _regionH = height;
-            _src = new byte[width * height * 4];
-            _small = new byte[Math.Max(1, width / DownSample) * Math.Max(1, height / DownSample) * 4];
-            return true;
-        }
-        finally
-        {
-            NativeMethods.ReleaseDC(IntPtr.Zero, screen);
-        }
+        _src = new byte[width * height * 4];
+        _small = new byte[Math.Max(1, width / DownSample) * Math.Max(1, height / DownSample) * 4];
+        // 尺寸变更后清空签名缓存，避免背景改动较小时误判为 Unchanged 而复用旧尺寸图像。
+        _signature = [];
+        return true;
     }
 
     private const int SmXVirtualScreen = 76;
@@ -254,27 +223,8 @@ internal sealed class ScreenGlass : IDisposable
 
     private void ReleaseRegion()
     {
-        if (_memDc != IntPtr.Zero && _oldBmp != IntPtr.Zero)
-        {
-            NativeMethods.SelectObject(_memDc, _oldBmp);
-        }
-
-        if (_dib != IntPtr.Zero)
-        {
-            NativeMethods.DeleteObject(_dib);
-        }
-
-        if (_memDc != IntPtr.Zero)
-        {
-            NativeMethods.DeleteDC(_memDc);
-        }
-
-        _memDc = IntPtr.Zero;
-        _dib = IntPtr.Zero;
-        _oldBmp = IntPtr.Zero;
-        _bits = IntPtr.Zero;
-        _regionW = 0;
-        _regionH = 0;
+        _region?.Dispose();
+        _region = null;
     }
 
     public void Dispose()

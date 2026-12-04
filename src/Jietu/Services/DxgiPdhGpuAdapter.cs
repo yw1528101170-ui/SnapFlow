@@ -70,7 +70,7 @@ internal sealed class DxgiPdhGpuAdapter : IDisposable
     private bool _initialized;
     private readonly object _lock = new();
 
-    public bool IsAvailable => _initialized;
+    public bool IsAvailable => _initialized && _adapters.Count > 0 && _pdhQuery != null;
     public string GpuName => _gpuName;
     public ulong TotalVramBytes => _totalVram;
 
@@ -83,8 +83,15 @@ internal sealed class DxgiPdhGpuAdapter : IDisposable
             {
                 ProbeDxgiAdapter();
                 InitPdh();
-                _initialized = true;
-                Log.Info($"DXGI+PDH GPU monitor initialized: {_gpuName} (VRAM: {_totalVram / (1024 * 1024)}MB, adapters: {_adapters.Count})");
+                _initialized = _adapters.Count > 0 && _pdhQuery != null;
+                if (_initialized)
+                {
+                    Log.Info($"DXGI+PDH GPU monitor initialized: {_gpuName} (VRAM: {_totalVram / (1024 * 1024)}MB, adapters: {_adapters.Count})");
+                }
+                else
+                {
+                    Log.Info($"DXGI+PDH GPU monitor unavailable (adapters: {_adapters.Count}, pdh: {_pdhQuery != null})");
+                }
             }
             catch (Exception ex)
             {

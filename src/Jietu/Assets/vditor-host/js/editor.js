@@ -1,0 +1,306 @@
+import { CDN, post } from "./bridge.js";
+
+let editor = null;
+let mountPromise = null;
+let scriptPromise = null;
+let suppressInput = false;
+let changeTimer = null;
+let changePending = false;
+let focusEnabled = false;
+let currentTheme = "light";
+let onInputCallback = null;
+
+function hasFullVditor() {
+  return (
+    typeof window.Vditor === "function" &&
+    window.Vditor.prototype &&
+    typeof window.Vditor.prototype.setValue === "function"
+  );
+}
+
+function loadEditorScript() {
+  if (hasFullVditor()) {
+    return Promise.resolve();
+  }
+  if (scriptPromise) {
+    return scriptPromise;
+  }
+  scriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = CDN + "/dist/index.min.js";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("无法加载编辑器脚本 index.min.js"));
+    document.head.appendChild(script);
+  });
+  return scriptPromise;
+}
+
+export function isEditorMounted() {
+  return editor !== null;
+}
+
+export function getEditorEditableHost() {
+  return (
+    document.querySelector("#sfEditorHost .vditor-ir .vditor-reset") ||
+    document.querySelector("#sfEditorHost .vditor-reset")
+  );
+}
+
+export function getEditorScroller() {
+  const ir = document.querySelector("#sfEditorHost .vditor-ir");
+  if (ir && ir.scrollHeight > ir.clientHeight + 4) {
+    return ir;
+  }
+  const sv = document.querySelector("#sfEditorHost .vditor-sv");
+  if (sv && sv.scrollHeight > sv.clientHeight + 4) {
+    return sv;
+  }
+  return ir || document.querySelector("#sfEditorHost .vditor-content");
+}
+
+export async function ensureEditorMounted({ theme = "light", initialValue = "", onInput } = {}) {
+  currentTheme = theme;
+  if (onInput) {
+    onInputCallback = onInput;
+  }
+  if (editor) {
+    return editor;
+  }
+  if (mountPromise) {
+    return mountPromise;
+  }
+
+  mountPromise = (async () => {
+    await loadEditorScript();
+    const hostEl = document.getElementById("sfEditorHost");
+    if (!hostEl) {
+      throw new Error("缺少编辑器容器 #sfEditorHost");
+    }
+
+    return new Promise((resolve, reject) => {
+      try {
+        const dark = currentTheme === "dark";
+        const instance = new window.Vditor("sfEditorHost", {
+          mode: "ir",
+          cdn: CDN,
+          value: "",
+          lang: "zh_CN",
+          icon: "material",
+          theme: dark ? "dark" : "classic",
+          height: "100%",
+          cache: { enable: false },
+          counter: { enable: true },
+          upload: {
+            accept: "image/*",
+            handler: (files) => {
+              handleImageFiles(files);
+              return null;
+            },
+          },
+          toolbar: [
+            "headings",
+            "bold",
+            "italic",
+            "strike",
+            "|",
+            "list",
+            "ordered-list",
+            "check",
+            "quote",
+            "|",
+            "code",
+            "inline-code",
+            "link",
+            "table",
+            "|",
+            "edit-mode",
+            "undo",
+            "redo",
+          ],
+          preview: {
+            theme: { current: dark ? "dark" : "light" },
+            hljs: { style: dark ? "github-dark" : "github", lineNumber: true },
+          },
+          input: (value) => {
+            if (!suppressInput) {
+              queueChange();
+            }
+            if (onInputCallback) {
+              onInputCallback(typeof value === "string" ? value : getEditorValue());
+            }
+          },
+          after: () => {
+            suppressInput = true;
+            instance.setValue(initialValue || "");
+            setTimeout(() => {
+              suppressInput = false;
+              editor = instance;
+              refreshFocus();
+              resolve(instance);
+            }, 0);
+          },
+        });
+      } catch (err) {
+        reject(err);
+      }
+    });
+  })();
+
+  try {
+    return await mountPromise;
+  } finally {
+    mountPromise = null;
+  }
+}
+
+export function setEditorValue(text) {
+  cancelPendingChange();
+  if (!editor) {
+    return;
+  }
+  suppressInput = true;
+  editor.setValue(text || "");
+  setTimeout(() => {
+    suppressInput = false;
+  }, 0);
+}
+
+export function insertEditorMarkdown(markdown) {
+  if (!editor || !markdown) {
+    return;
+  }
+  if (typeof editor.insertValue === "function") {
+    editor.insertValue(markdown, true);
+  }
+  flushChange(true);
+}
+
+export function getEditorValue() {
+  if (!editor) {
+    return null;
+  }
+  try {
+    return editor.getValue();
+  } catch {
+    return "";
+  }
+}
+
+export function setEditorTheme(theme) {
+  currentTheme = theme;
+  if (!editor) {
+    return;
+  }
+  const dark = theme === "dark";
+  try {
+    editor.setTheme(dark ? "dark" : "classic", dark ? "dark" : "light", dark ? "github-dark" : "github");
+  } catch (err) {
+    post("error", String(err));
+  }
+}
+
+export function focusEditorSurface() {
+  const host = getEditorEditableHost();
+  if (host) {
+    try {
+      host.focus({ preventScroll: true });
+    } catch {
+      // 忽略焦点异常
+    }
+  }
+}
+
+export function setFocusMode(on) {
+  focusEnabled = Boolean(on);
+  document.body.classList.toggle("sf-focus", focusEnabled);
+  refreshFocus();
+}
+
+export function refreshFocus() {
+  if (!focusEnabled || !editor) {
+    return;
+  }
+  const host = getEditorEditableHost();
+  if (!host) {
+    return;
+  }
+  const sel = window.getSelection ? window.getSelection() : null;
+  let node = sel && sel.anchorNode ? sel.anchorNode : null;
+  let active = null;
+  while (node && node !== host) {
+    if (node.parentNode === host) {
+      active = node;
+      break;
+    }
+    node = node.parentNode;
+  }
+  const kids = host.children;
+  for (let i = 0; i < kids.length; i++) {
+    kids[i].classList.toggle("sf-dim", kids[i] !== active);
+  }
+}
+
+export function queueChange() {
+  changePending = true;
+  if (changeTimer) {
+    return;
+  }
+  changeTimer = setTimeout(() => flushChange(false), 140);
+}
+
+export function flushChange(force = false) {
+  if (changeTimer) {
+    clearTimeout(changeTimer);
+    changeTimer = null;
+  }
+  if ((!changePending && !force) || !editor) {
+    return;
+  }
+  changePending = false;
+  post("change", getEditorValue() ?? "");
+}
+
+export function cancelPendingChange() {
+  if (changeTimer) {
+    clearTimeout(changeTimer);
+    changeTimer = null;
+  }
+  changePending = false;
+}
+
+function handleImageFiles(files) {
+  if (!files || !files.length || typeof FileReader !== "function") {
+    return;
+  }
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    if (!file) {
+      continue;
+    }
+    if (file.type && !file.type.startsWith("image/")) {
+      continue;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      post("error", "粘贴的图片超过 20 MB 上限，未插入。");
+      continue;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || "");
+      const comma = res.indexOf(",");
+      const b64 = comma >= 0 ? res.slice(comma + 1) : res;
+      if (!b64) {
+        return;
+      }
+      post(
+        "pasteImage",
+        JSON.stringify({
+          name: file.name || "image.png",
+          data: b64,
+        })
+      );
+    };
+    reader.readAsDataURL(file);
+  }
+}

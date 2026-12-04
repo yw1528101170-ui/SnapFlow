@@ -19,7 +19,8 @@ internal sealed class EditorBridge
 {
     private readonly WebView2 _view;
     private bool _ready;
-    private string? _pendingMarkdown;
+    private bool _sentDocumentSinceReady;
+    private (string Text, bool ReadOnly, bool PreserveScroll)? _pendingDocument;
 
     /// <summary>当前文档所在目录：笔记里的相对路径图片（<c>![](img/a.png)</c>）靠它解析到磁盘。</summary>
     private string? _documentFolder;
@@ -60,6 +61,9 @@ internal sealed class EditorBridge
 
     /// <summary>用户粘贴或拖入图片：由宿主落盘并回插相对路径链接。</summary>
     public event Action<string, byte[]>? ImagePasteRequested;
+
+    /// <summary>用户在外部变更提示条点击「重新加载」。</summary>
+    public event Action? ReloadExternalRequested;
 
     /// <summary>WebView2 的用户数据目录：放在数据目录下，避免绿色版在 exe 旁边生成 EBWebView。</summary>
     private static string UserDataFolder => Path.Combine(AppPaths.Root, "webview");
@@ -166,16 +170,46 @@ internal sealed class EditorBridge
         }
     }
 
-    /// <summary>下发全文（打开文件 / 切换文档时用）。未就绪时先排队。</summary>
-    public void SetMarkdown(string text)
+    /// <summary>下发全文（打开文件 / 切换文档时用）。未就绪时先排队并保留 readOnly/preserveScroll。</summary>
+    public void SetMarkdown(string text, bool readOnly = false, bool preserveScroll = false)
     {
         if (!_ready)
         {
-            _pendingMarkdown = text;
+            _pendingDocument = (text, readOnly, preserveScroll);
             return;
         }
 
-        Post("setMarkdown", text);
+        _pendingDocument = null;
+        _sentDocumentSinceReady = true;
+        if (!readOnly && !preserveScroll)
+        {
+            Post("setMarkdown", text);
+            return;
+        }
+
+        var payload = JsonSerializer.Serialize(new { text, readOnly, preserveScroll });
+        Post("loadDocument", payload);
+    }
+
+    public void SetReaderPrefs(int fontSize, string measure)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        var payload = JsonSerializer.Serialize(new { fontSize, measure });
+        Post("setReaderPrefs", payload);
+    }
+
+    public void NotifyExternalChanged(bool show)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        Post("externalChanged", show ? "show" : "clear");
     }
 
     public void SetTheme(bool dark)
@@ -387,12 +421,13 @@ internal sealed class EditorBridge
         {
             case "ready":
                 _ready = true;
+                _sentDocumentSinceReady = false;
+                var queued = _pendingDocument;
+                _pendingDocument = null;
                 Ready?.Invoke(message.Payload);
-                if (_pendingMarkdown is not null)
+                if (!_sentDocumentSinceReady && queued is { } doc)
                 {
-                    var queued = _pendingMarkdown;
-                    _pendingMarkdown = null;
-                    Post("setMarkdown", queued);
+                    SetMarkdown(doc.Text, doc.ReadOnly, doc.PreserveScroll);
                 }
 
                 break;
@@ -432,6 +467,10 @@ internal sealed class EditorBridge
 
             case "pasteImage":
                 HandlePasteImage(message.Payload);
+                break;
+
+            case "reloadExternal":
+                ReloadExternalRequested?.Invoke();
                 break;
 
             default:

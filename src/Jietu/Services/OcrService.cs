@@ -18,7 +18,33 @@ internal static class OcrService
     /// <summary>放大倍数上限，避免小图被拉到失真。</summary>
     private const double OcrMaxUpscale = 3.0;
 
-    private static readonly Lazy<OcrEngine?> Engine = new(CreateEngine);
+    private static readonly object EngineGate = new();
+    private static OcrEngine? _cachedEngine;
+
+    private static OcrEngine? GetEngine()
+    {
+        var existing = Volatile.Read(ref _cachedEngine);
+        if (existing != null)
+        {
+            return existing;
+        }
+
+        lock (EngineGate)
+        {
+            if (_cachedEngine != null)
+            {
+                return _cachedEngine;
+            }
+
+            var created = CreateEngine();
+            if (created != null)
+            {
+                Volatile.Write(ref _cachedEngine, created);
+            }
+
+            return created;
+        }
+    }
 
     private static OcrEngine? CreateEngine()
     {
@@ -54,7 +80,7 @@ internal static class OcrService
         double? targetSide = null,
         double? maxUpscale = null)
     {
-        var engine = Engine.Value;
+        var engine = GetEngine();
         if (engine == null)
         {
             return null;
@@ -144,13 +170,14 @@ internal static class OcrService
         {
             var center = word.Y + (word.Height / 2.0);
             var placed = false;
-            for (var i = buckets.Count - 1; i >= 0 && i >= buckets.Count - 6; i--)
+            for (var i = buckets.Count - 1; i >= 0; i--)
             {
                 var tolerance = Math.Max(4.0, Math.Max(word.Height, buckets[i][0].Height) * 0.55);
                 if (Math.Abs(tops[i] - center) <= tolerance)
                 {
+                    var count = buckets[i].Count;
                     buckets[i].Add(word);
-                    tops[i] = (tops[i] + center) / 2.0;
+                    tops[i] = (tops[i] * count + center) / (count + 1);
                     placed = true;
                     break;
                 }
@@ -164,7 +191,7 @@ internal static class OcrService
         }
 
         var lines = new List<OcrLineInfo>(buckets.Count);
-        foreach (var bucket in buckets.OrderBy(b => b[0].Y))
+        foreach (var bucket in buckets.OrderBy(b => b.Min(w => w.Y)))
         {
             var sorted = bucket.OrderBy(w => w.X).ToList();
             int minX = sorted.Min(w => w.X);

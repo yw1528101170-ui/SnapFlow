@@ -28,6 +28,13 @@ public sealed partial class PasswordWindow
                 return;
             }
 
+            var props = await file.GetBasicPropertiesAsync();
+            if (props.Size > (ulong)VaultLimits.MaxCsvTextBytes)
+            {
+                await ShowAppConfirmAsync("导入未执行", VaultMessages.ImportTextTooLarge((long)Math.Min(props.Size, long.MaxValue)), null);
+                return;
+            }
+
             var text = await Windows.Storage.FileIO.ReadTextAsync(file);
             var rows = VaultImportExport.ParseCsv(text);
 
@@ -236,7 +243,14 @@ public sealed partial class PasswordWindow
                 return;
             }
 
-            var blob = await Task.Run(() => VaultImportExport.BuildEncryptedBackup(_vault.Data!, box.Password));
+            var snapshot = _vault.CloneDataForBackground();
+            if (snapshot == null)
+            {
+                return;
+            }
+
+            var backupPassword = box.Password;
+            var blob = await Task.Run(() => VaultImportExport.BuildEncryptedBackup(snapshot, backupPassword));
             await Windows.Storage.FileIO.WriteBytesAsync(file, blob);
             _host.Toast.Show("备份已导出（加密）");
         }
@@ -244,6 +258,11 @@ public sealed partial class PasswordWindow
         {
             Log.Error(ex);
             _host.Toast.Show("备份失败：" + ex.Message);
+        }
+        finally
+        {
+            box.Password = "";
+            confirm.Password = "";
         }
     }
 
@@ -278,7 +297,13 @@ public sealed partial class PasswordWindow
                 return;
             }
 
-            var csv = await Task.Run(() => VaultImportExport.BuildCsv(_vault.Data!.Entries));
+            var snapshot = _vault.CloneDataForBackground();
+            if (snapshot == null)
+            {
+                return;
+            }
+
+            var csv = await Task.Run(() => VaultImportExport.BuildCsv(snapshot.Entries));
             await Windows.Storage.FileIO.WriteTextAsync(file, csv);
             _host.Toast.Show("已明文导出，请立即妥善保管或删除");
         }
@@ -380,6 +405,8 @@ public sealed partial class PasswordWindow
         }
         finally
         {
+            newBox.Password = "";
+            confirmBox.Password = "";
             // ShowAsync 的 Task 在 Hide 之后完成；不 await 也可以，但要观察异常避免未处理。
             _ = showTask.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
         }

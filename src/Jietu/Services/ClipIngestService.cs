@@ -39,25 +39,26 @@ internal sealed class ClipIngestService
             }
             catch (Exception ex)
             {
-                // 写盘失败：不要往库里登记一个指向不存在文件的路径（缩略图仍走内存缓存）。
+                // 写盘失败直接中止入库：绝不能写入 image_path=NULL 的毒记录（否则 ContainsHash 会永久阻止后续补写）。
                 Log.Error(ex);
-                written = null;
+                return (null, null);
             }
         }
 
-        var added = _store.TryAdd(ClipKind.Image, null, written, hash, source);
+        ClipRecord? added = null;
+        try
+        {
+            added = _store.TryAdd(ClipKind.Image, null, written, hash, source);
+        }
+        catch
+        {
+            DeleteUnused(written, null);
+            throw;
+        }
+
         // 与 AddCapturedAsync 对齐：TryAdd 返回 null（同 hash 已是最新）或命中的
         // 记录指向别的文件时，刚写的副本都是孤儿，及时删掉。
-        if (written != null && (added == null || added.ImagePath != written))
-        {
-            try
-            {
-                File.Delete(written);
-            }
-            catch
-            {
-            }
-        }
+        DeleteUnused(written, added?.ImagePath);
 
         var kept = added?.ImagePath ?? written ?? _store.ImagePathForHash(hash);
         return (added, kept);
@@ -78,9 +79,17 @@ internal sealed class ClipIngestService
             await File.WriteAllBytesAsync(path, clip.Png);
         }
 
-        var added = _store.TryAdd(clip.Kind, clip.Text, path, clip.Hash, ClipSource.Clipboard, html: clip.Html, rtf: clip.Rtf);
-        DeleteUnused(path, added?.ImagePath);
-        return added;
+        try
+        {
+            var added = _store.TryAdd(clip.Kind, clip.Text, path, clip.Hash, ClipSource.Clipboard, html: clip.Html, rtf: clip.Rtf);
+            DeleteUnused(path, added?.ImagePath);
+            return added;
+        }
+        catch
+        {
+            DeleteUnused(path, null);
+            throw;
+        }
     }
 
     private static void DeleteUnused(string? written, string? kept)

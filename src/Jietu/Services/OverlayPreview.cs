@@ -41,8 +41,7 @@ internal static class OverlayPreview
     public static int Run(string directory)
     {
         Directory.CreateDirectory(directory);
-        var input = OverlayGdi.GdiplusStartupInput.Default;
-        if (OverlayGdi.GdiplusStartup(out var token, ref input, IntPtr.Zero) != 0)
+        if (!OverlayGdi.AcquireGdiplus())
         {
             return 1;
         }
@@ -65,7 +64,7 @@ internal static class OverlayPreview
         }
         finally
         {
-            OverlayGdi.GdiplusShutdown(token);
+            OverlayGdi.ReleaseGdiplus();
         }
     }
 
